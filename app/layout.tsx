@@ -104,33 +104,9 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{
             __html: JSON.stringify({
               "@context": "https://schema.org",
-              "@type": "Product",
-              name: "DocketStamp notice preparation and mailing",
-              description:
-                "Self-help notice preparation with available USPS mailing services. Postal records depend on provider events and the selected service.",
-              brand: {
-                "@type": "Brand",
-                name: "DocketStamp",
-              },
-              offers: [
-                {
-                  "@type": "Offer",
-                  name: "USPS First-Class Mail",
-                  price: "12.95",
-                  priceCurrency: "USD",
-                },
-                {
-                  "@type": "Offer",
-                  name: "USPS Certified Mail",
-                  price: "19.95",
-                  priceCurrency: "USD",
-                },
-                {
-                  "@type": "Offer",
-                  name: "USPS Certified Mail with Electronic Return Receipt request",
-                  price: "27.95",
-                  priceCurrency: "USD",
-                },
+              "@graph": [
+                { "@type": "Organization", "@id": `${appUrl}/#organization`, name: "DocketStamp", url: appUrl },
+                { "@type": "WebSite", "@id": `${appUrl}/#website`, name: "DocketStamp", url: appUrl, publisher: { "@id": `${appUrl}/#organization` } },
               ],
             }),
           }}

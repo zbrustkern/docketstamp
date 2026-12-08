@@ -1,12 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { z } from 'zod';
+import { buildNoticePreview, draftRenderContext, normalizeDraftValues, supportedDraftFields, NoticePreview } from '@/src/lib/docket/renderer/notice-preview';
+import { publicOrigin } from '@/src/lib/docket/public-origin';
+import { isRecipientCompatibleWithLetter } from '@/src/lib/docket/chooser-routing';
 import { MailTierId, PricingTierMetadata } from '@/src/lib/docket/types';
 import { getNoticeBySlug, DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { getVerifiedRecipientById } from '@/src/lib/docket/data/verified-recipients';
 import { assertNonFitnessEntity, ConflictOfInterestError } from '@/src/lib/docket/guardrails';
-import { firestoreDb, sanitizeFirestoreData } from '@/lib/firebase-admin';
+import { firestoreDb } from '@/lib/firebase-admin';
 import { recordServerBusinessEvent } from '@/lib/admin-console/measurement/store';
 import { createStagedDraftUnderPolicy, checkTemplateAvailability } from '@/lib/template-policy-store';
 import { PolicyNexus } from '@/src/lib/docket/template-policy';
@@ -14,11 +16,11 @@ import { PolicyNexus } from '@/src/lib/docket/template-policy';
 export interface PostalAddressInput {
   name?: string;
   company?: string;
-  addressLine1: string;
+  addressLine1?: string;
   addressLine2?: string;
-  city: string;
-  state: string;
-  zip: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   [key: string]: unknown;
 }
 
@@ -29,9 +31,10 @@ export interface StageDraftRequest {
   sender?: PostalAddressInput;
   fieldValues?: Record<string, any>;
   recommendedTier?: MailTierId;
+  tier?: MailTierId;
 }
 
-export interface StagedDraftRecord {
+export interface StagedDraftRecord extends Partial<NoticePreview> {
   stageId: string;
   noticeSlug: string;
   noticeTitle: string;
@@ -53,7 +56,7 @@ export interface StagedDraftRecord {
   expiresAt: string;
 }
 
-export interface StageDraftSuccess {
+export interface StageDraftSuccess extends NoticePreview {
   success: true;
   stageId: string;
   noticeSlug: string;
@@ -108,16 +111,8 @@ function loadDraftsFromFile(): Map<string, StagedDraftRecord> {
   return map;
 }
 
-async function persistDraft(record: StagedDraftRecord): Promise<void> {
-  // New writes must reach shared durable storage before a resumable link is returned.
-  await firestoreDb.collection('staged_drafts_v1').doc(record.stageId).set(
-    sanitizeFirestoreData({ ...record, schemaVersion: 1, expiresAtMs: Date.parse(record.expiresAt) })
-  );
-  inMemoryDrafts.set(record.stageId, record);
-}
-
 export async function getStagedDraft(stageId: string): Promise<StagedDraftRecord | null> {
-  if (!stageId) return null;
+  if (!/^DS-STAGE-[A-Za-z0-9_-]{6,128}$/.test(stageId)) return null;
 
   const now = Date.now();
 
@@ -137,7 +132,7 @@ export async function getStagedDraft(stageId: string): Promise<StagedDraftRecord
   if (!record) return null;
 
   // Check TTL (7-day expiration)
-  if (new Date(record.expiresAt).getTime() <= now) {
+  if (!Number.isFinite(Date.parse(record.expiresAt)) || Date.parse(record.expiresAt) <= now) {
     inMemoryDrafts.delete(stageId);
     return null;
   }
@@ -166,209 +161,83 @@ export async function retrieveStagedDraft(stageId: string, suppliedNexus: Policy
   const fieldValues = { ...draft.fieldValues };
   if (nexus.consumerResidenceState) fieldValues.consumerResidenceState = nexus.consumerResidenceState;
   if (nexus.propertyState) fieldValues.propertyState = nexus.propertyState;
-  return { ok: true as const, draft: { ...draft, noticeSlug: canonicalSlug, fieldValues, policyNexus: nexus } };
+  // Legacy rows have no preview metadata. Derive it from their persisted creation
+  // time once; reads of the same revision never invent a new stamp or signature.
+  const notice = getNoticeBySlug(canonicalSlug);
+  const recipientEntry = draft.recipientId ? getVerifiedRecipientById(draft.recipientId) : undefined;
+  const preview = notice ? buildNoticePreview({ notice, fieldValues, sender: draft.sender, recipient: recipientEntry ? { ...recipientEntry, name: recipientEntry.formalRecipientLine } : draft.customRecipient, tier: draft.recommendedTier, renderContext: draft.renderContext || draftRenderContext(draft.createdAt || new Date(Date.parse(draft.expiresAt) - 7 * 86400000).toISOString()) }) : {};
+  return { ok: true as const, draft: { ...draft, ...preview, noticeSlug: canonicalSlug, fieldValues, policyNexus: nexus } };
+}
+
+
+function failure(code: string, error: string, status = 400, details?: unknown): StageDraftFailure {
+  return { success: false, status, code, error, ...(details ? { details } : {}) };
+}
+function plain(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function cleanAddress(input: unknown): PostalAddressInput | undefined {
+  if (!plain(input)) return undefined;
+  return Object.fromEntries(['name', 'company', 'addressLine1', 'addressLine2', 'city', 'state', 'zip'].filter(k => typeof input[k] === 'string' && input[k].trim()).map(k => [k, input[k].trim()]));
+}
+/** Shared preparation path: policy and validation, with no write or analytics. */
+export async function previewStagedDraft(body: StageDraftRequest, renderedAt = new Date().toISOString()) {
+  if (!plain(body)) return failure('INVALID_REQUEST', 'Request must be an object.');
+  try { assertNonFitnessEntity({ ...body }); } catch { return failure('CONFLICT_OF_INTEREST', 'Fitness and health club notices (NAICS 713940) are not supported.'); }
+  if (typeof body.noticeSlug !== 'string' || !body.noticeSlug) return failure('MISSING_NOTICE_SLUG', 'Field "noticeSlug" is required.');
+  const notice = getNoticeBySlug(body.noticeSlug);
+  if (!notice) return failure('NOT_FOUND', 'Notice template was not found.', 404);
+  if (body.recommendedTier && body.tier && body.recommendedTier !== body.tier) return failure('CONFLICTING_TIERS', 'tier and recommendedTier must agree.');
+  const recommendedTier = body.tier || body.recommendedTier || notice.recommendedTier;
+  if (!Object.hasOwn(DOCKET_PRICING_TIERS, recommendedTier)) return failure('INVALID_TIER', 'Choose a supported mailing tier.');
+  if (body.fieldValues !== undefined && !plain(body.fieldValues)) return failure('INVALID_FIELD_VALUES', 'fieldValues must be an object.');
+  const supported = supportedDraftFields(notice);
+  if (Object.entries(body.fieldValues || {}).some(([key, value]) => supported.has(key) && typeof value !== 'string')) return failure('INVALID_FIELD_VALUES', 'Draft field values must be text.');
+  for (const address of [body.sender, body.customRecipient]) {
+    if (address !== undefined && (!plain(address) || Object.entries(address).some(([key, value]) => ['name', 'company', 'addressLine1', 'addressLine2', 'city', 'state', 'zip'].includes(key) && (typeof value !== 'string' || value.length > 120)))) return failure('INVALID_ADDRESS', 'Address fields must be bounded text.');
+  }
+  if (body.recipientId && body.customRecipient) return failure('CONFLICTING_RECIPIENTS', 'Supply recipientId or customRecipient, not both.');
+  const recipient = body.recipientId ? getVerifiedRecipientById(body.recipientId) : undefined;
+  if (body.recipientId && (!recipient || !isRecipientCompatibleWithLetter(body.recipientId, notice.slug))) return failure('INVALID_RECIPIENT_ID', 'Select a recipient compatible with this notice.');
+  const sender = cleanAddress(body.sender);
+  const customRecipient = cleanAddress(body.customRecipient);
+  const recipientAddress = recipient ? { ...recipient, name: recipient.formalRecipientLine } : customRecipient;
+  const fieldValues = normalizeDraftValues(notice, body.fieldValues || {});
+  for (const key of ['consumerResidenceState', 'propertyState']) if (fieldValues[key]) fieldValues[key] = fieldValues[key].toUpperCase();
+  const policyNexus: PolicyNexus = { consumerResidenceState: fieldValues.consumerResidenceState, propertyState: fieldValues.propertyState };
+  let check;
+  try { check = await checkTemplateAvailability(notice.slug, policyNexus); }
+  catch { return failure('AVAILABILITY_UNAVAILABLE', 'Availability is temporarily unavailable. Please retry.', 503); }
+  if (!check.decision.allowed) return failure(check.decision.code, check.decision.message, 403, { requiredFields: check.decision.requiredFields });
+  const preview = buildNoticePreview({ notice, fieldValues, sender, recipient: recipientAddress, tier: recommendedTier, renderContext: draftRenderContext(renderedAt) });
+  if (Object.keys(preview.invalidFields).length) return failure('INVALID_FIELD_VALUES', 'Correct invalid draft fields before continuing.', 400, preview.invalidFields);
+  return { success: true as const, notice, fieldValues, sender, customRecipient, recipient, recipientId: body.recipientId, policyNexus, preview };
 }
 
 export async function createStagedDraft(body: StageDraftRequest): Promise<StageDraftResult> {
-  // 1. Guardrail check: assertNonFitnessEntity
-  try {
-    if (body.noticeSlug) {
-      assertNonFitnessEntity(body.noticeSlug);
-    }
-    if (body.recipientId) {
-      assertNonFitnessEntity(body.recipientId);
-    }
-    if (body.customRecipient) {
-      assertNonFitnessEntity(body.customRecipient);
-    }
-    if (body.fieldValues) {
-      assertNonFitnessEntity(body.fieldValues);
-    }
-    if (body.sender) {
-      assertNonFitnessEntity(body.sender);
-    }
-  } catch (err: any) {
-    if (
-      err instanceof ConflictOfInterestError ||
-      err?.name === 'ConflictOfInterestError' ||
-      err?.code === 'CONFLICT_OF_INTEREST_FITNESS_EXCLUSION' ||
-      (err?.message && err.message.includes('NAICS 713940'))
-    ) {
-      return {
-        success: false,
-        status: 400,
-        error: err.message || 'Prohibited fitness entity category (NAICS 713940). DocketStamp strictly excludes gym and fitness memberships.',
-        code: 'CONFLICT_OF_INTEREST',
-      };
-    }
-    throw err;
-  }
-
-  // 2. Validate noticeSlug existence
-  if (!body.noticeSlug || typeof body.noticeSlug !== 'string') {
-    return {
-      success: false,
-      status: 400,
-      error: 'Field "noticeSlug" is required.',
-      code: 'MISSING_NOTICE_SLUG',
-    };
-  }
-
-  const notice = getNoticeBySlug(body.noticeSlug);
-  if (!notice) {
-    return {
-      success: false,
-      status: 404,
-      error: `Notice cartridge not found for slug '${body.noticeSlug}'.`,
-      code: 'NOT_FOUND',
-    };
-  }
-
-  // 3. Verify recipientId if provided
-  let recipientEntry: any = undefined;
-  if (body.recipientId) {
-    recipientEntry = getVerifiedRecipientById(body.recipientId);
-    if (!recipientEntry) {
-      return {
-        success: false,
-        status: 400,
-        error: `Verified recipient '${body.recipientId}' not found.`,
-        code: 'INVALID_RECIPIENT_ID',
-      };
-    }
-  }
-
-  // 4. Validate provided fieldValues against partial Zod schema
-  const fieldValues = body.fieldValues || {};
-  const explicitResidence = (fieldValues as any).consumerResidenceState;
-  const declaredProperty = (fieldValues as any).propertyState;
-  const citationProperty = (fieldValues as any).propertyState;
-  if (typeof explicitResidence !== 'undefined' && (typeof explicitResidence !== 'string' || !/^[A-Za-z]{2}$/.test(explicitResidence.trim()))) {
-    return { success: false, status: 400, error: 'Choose a valid state where the consumer lives.', code: 'INVALID_LOCATION', details: { requiredFields: ['consumerResidenceState'] } };
-  }
-  if (typeof declaredProperty !== 'undefined' && (typeof declaredProperty !== 'string' || !/^[A-Za-z]{2}$/.test(declaredProperty.trim()))) {
-    return { success: false, status: 400, error: 'Choose a valid state where the property is located.', code: 'INVALID_LOCATION', details: { requiredFields: ['propertyState'] } };
-  }
-  const policyNexus: PolicyNexus = {
-    consumerResidenceState: typeof explicitResidence === 'string' ? explicitResidence.trim().toUpperCase() : undefined,
-    propertyState: typeof citationProperty === 'string' ? citationProperty.trim().toUpperCase() : undefined,
-  };
-  if (notice.zodSchema) {
-    let parseResult: any = { success: true };
-    try {
-      const def = (notice.zodSchema as any)._def;
-      if (def && def.shape) {
-        const rawShape = typeof def.shape === 'function' ? def.shape() : def.shape;
-        parseResult = z.object(rawShape).partial().safeParse(fieldValues);
-      } else if (typeof (notice.zodSchema as any).partial === 'function') {
-        parseResult = (notice.zodSchema as any).partial().safeParse(fieldValues);
-      }
-    } catch {
-      // If schema structure differs, validate present fields individually
-      if ((notice.zodSchema as any)._def?.shape) {
-        const shape = (notice.zodSchema as any)._def.shape;
-        const rawShape = typeof shape === 'function' ? shape() : shape;
-        for (const [key, val] of Object.entries(fieldValues)) {
-          if (rawShape[key] && val !== undefined && val !== null && val !== '') {
-            const fieldRes = rawShape[key].safeParse(val);
-            if (!fieldRes.success) {
-              parseResult = fieldRes;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if (!parseResult.success) {
-      return {
-        success: false,
-        status: 400,
-        error: 'Provided fieldValues failed cartridge schema validation.',
-        code: 'INVALID_FIELD_VALUES',
-        details: parseResult.error?.flatten ? parseResult.error.flatten() : parseResult.error,
-      };
-    }
-  }
-
-  // 5. Compute missingRequiredFields
-  const missingRequiredFields: string[] = [];
-  if (notice.fields && Array.isArray(notice.fields)) {
-    for (const field of notice.fields) {
-      const val = fieldValues[field.key];
-      if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
-        missingRequiredFields.push(field.key);
-      }
-    }
-  }
-
-  // 6. Generate stageId, timestamps, reviewUrl
+  const createdAt = new Date().toISOString();
+  const prepared = await previewStagedDraft(body, createdAt);
+  if (!prepared.success) return prepared.code === 'AVAILABILITY_UNAVAILABLE' ? failure('STORAGE_UNAVAILABLE', 'Draft could not be saved for resume. Please retry.', 503) : prepared;
+  const { notice, preview, fieldValues, sender, customRecipient, recipient, recipientId, policyNexus } = prepared;
+  let origin: string;
+  try { origin = publicOrigin(); } catch { return failure('PUBLIC_ORIGIN_UNAVAILABLE', 'Review links are temporarily unavailable.', 503); }
   const stageId = generateStageId();
-  const now = Date.now();
-  const createdAt = new Date(now).toISOString();
-  const expiresAt = new Date(now + 7 * 86400 * 1000).toISOString(); // 7-day TTL
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://docketstamp.com';
-  const reviewUrl = `${baseUrl}/notices/${notice.slug}?stage=${stageId}`;
-  const recommendedTier = body.recommendedTier || notice.recommendedTier || 'certified_return_receipt';
-  const previewSummary = notice.shortDescription || notice.title;
-
-  const record: StagedDraftRecord = {
-    stageId,
-    noticeSlug: notice.slug,
-    noticeTitle: notice.title,
-    recipientId: body.recipientId,
-    recipient: recipientEntry,
-    customRecipient: body.customRecipient,
-    sender: body.sender,
-    fieldValues,
-    policyNexus,
-    recommendedTier,
-    missingRequiredFields,
-    previewSummary,
-    reviewUrl,
-    pricingTiers: DOCKET_PRICING_TIERS,
-    createdAt,
-    expiresAt,
-  };
-
+  const expiresAt = new Date(Date.parse(createdAt) + 7 * 86400000).toISOString();
+  const reviewUrl = `${origin}/notices/${notice.slug}?stage=${stageId}`;
+  const record: StagedDraftRecord = { ...preview, stageId, noticeSlug: notice.slug, noticeTitle: notice.title, sender, customRecipient, recipient, recipientId, fieldValues, policyNexus, reviewUrl, createdAt, expiresAt };
   try {
     const stored = await createStagedDraftUnderPolicy(record as any, notice.slug, policyNexus);
-    if (!stored.ok) return { success: false, status: 403, error: stored.decision.message, code: stored.decision.code, details: { requiredFields: stored.decision.requiredFields } };
+    if (!stored.ok) return failure(stored.decision.code, stored.decision.message, 403, { requiredFields: stored.decision.requiredFields });
     record.policyRevision = stored.revision;
     record.templateContentDigest = stored.contentDigest;
-    record.policyDecisionAt = new Date().toISOString();
-    inMemoryDrafts.set(record.stageId, record);
-  } catch {
-    console.error('[stage-store] Durable stage write failed; no resume link returned.');
-    return {
-      success: false,
-      status: 503,
-      error: 'Draft could not be saved for resume. Please retry.',
-      code: 'STORAGE_UNAVAILABLE',
-    };
-  }
+    record.policyDecisionAt = createdAt;
+    inMemoryDrafts.set(stageId, record);
+  } catch { return failure('STORAGE_UNAVAILABLE', 'Draft could not be saved for resume. Please retry.', 503); }
+  try { await recordServerBusinessEvent({ eventName: 'stage_created', idempotencyKey: `stage-created:${stageId}`, noticeId: notice.slug, classification: 'unresolved' }); } catch { /* observational only */ }
+  return { success: true, ...preview, stageId, noticeSlug: notice.slug, reviewUrl, expiresAt, draft: record };
+}
 
-  // Analytics are observational; a failed event must never undo a durable draft.
-  try {
-    await recordServerBusinessEvent({
-      eventName: 'stage_created',
-      idempotencyKey: `stage-created:${stageId}`,
-      noticeId: notice.slug,
-      classification: 'unresolved',
-    });
-  } catch {
-    console.warn('[stage-store] Stage was saved but measurement event could not be recorded.');
-  }
-
-  return {
-    success: true,
-    stageId,
-    noticeSlug: notice.slug,
-    reviewUrl,
-    missingRequiredFields,
-    previewSummary,
-    pricingTiers: DOCKET_PRICING_TIERS,
-    expiresAt,
-    draft: record,
-  };
+export function projectStageResponse(result: StageDraftSuccess) {
+  const { draft: _draft, success: _success, ...response } = result;
+  return response;
 }

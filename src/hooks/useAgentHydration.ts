@@ -20,6 +20,8 @@ import {
   PostalAddress,
   DocketAddress,
 } from '@/lib/docket/types';
+import { getNoticeBySlug } from '@/lib/docket/notices';
+import { supportedDraftFields } from '@/lib/docket/renderer/notice-preview';
 import { getVerifiedRecipientById } from '@/lib/docket/data/verified-recipients';
 import { resolveHydratedStageId, sanitizeWorkflowLocation } from '@/lib/docket/workflow-history';
 import { getStateStatute } from '@/lib/docket/data/state-statutes';
@@ -182,6 +184,7 @@ export function useAgentHydration({
       if (rec) {
         values.recipientFormalName = rec.formalRecipientLine || rec.brandName;
         values.recipientAddressLine1 = rec.addressLine1;
+        values.recipientAddressLine2 = rec.addressLine2 || "";
         values.recipientCity = rec.city;
         values.recipientState = rec.state;
         values.recipientZip = rec.zip;
@@ -211,28 +214,7 @@ export function useAgentHydration({
     }
 
     // 3. Field parameters (?field.<key>=<val> or direct notice field keys)
-    const noticeFieldKeys = new Set(notice.fields.map((f) => f.key));
-
-    // Common standard fields to check directly
-    const commonFieldKeys = new Set([
-      'senderFullName',
-      'senderAddressLine1',
-      'senderAddressLine2',
-      'senderCity',
-      'senderState',
-      'senderZip',
-      'recipientFormalName',
-      'recipientAddressLine1',
-      'recipientAddressLine2',
-      'recipientCity',
-      'recipientState',
-      'recipientZip',
-      'propertyState',
-      'consumerResidenceState',
-      'statuteCitation',
-      'statuteDeadline',
-      'docketId',
-    ]);
+    const noticeFieldKeys = supportedDraftFields(notice);
 
     queryMap.forEach((val, key) => {
       if (!val) return;
@@ -240,12 +222,12 @@ export function useAgentHydration({
       // a. Dot notation (?field.productOrServiceName=...)
       if (key.startsWith('field.')) {
         const fieldKey = key.slice(6);
-        if (fieldKey) {
+        if (noticeFieldKeys.has(fieldKey)) {
           values[fieldKey] = val;
           hasDirectParams = true;
           explicitKeys.push(fieldKey);
         }
-      } else if (noticeFieldKeys.has(key) || commonFieldKeys.has(key)) {
+      } else if (noticeFieldKeys.has(key)) {
         // b. Direct key match (?productOrServiceName=...)
         values[key] = val;
         hasDirectParams = true;
@@ -301,6 +283,9 @@ export function useAgentHydration({
 
         // Support both direct structure and wrapped draft/payload structures
         const payload = data.draft || data.payload || data.data || data;
+        if (getNoticeBySlug(payload.noticeSlug)?.slug !== notice.slug) {
+          throw new Error('This saved draft belongs to a different letter. Open the original review link.');
+        }
         const fieldValues: Record<string, string> = {
           ...(payload.fieldValues || {}),
         };
@@ -325,6 +310,7 @@ export function useAgentHydration({
         const customRec = extractAddressFields(payload.customRecipient || data.customRecipient);
         if (customRec.name && !fieldValues.recipientFormalName) fieldValues.recipientFormalName = customRec.name;
         if (customRec.addressLine1 && !fieldValues.recipientAddressLine1) fieldValues.recipientAddressLine1 = customRec.addressLine1;
+        if (customRec.addressLine2 && !fieldValues.recipientAddressLine2) fieldValues.recipientAddressLine2 = customRec.addressLine2;
         if (customRec.city && !fieldValues.recipientCity) fieldValues.recipientCity = customRec.city;
         if (customRec.state && !fieldValues.recipientState) fieldValues.recipientState = customRec.state;
         if (customRec.zip && !fieldValues.recipientZip) fieldValues.recipientZip = customRec.zip;
@@ -333,6 +319,7 @@ export function useAgentHydration({
         const sender = extractAddressFields(payload.sender || data.sender);
         if (sender.name && !fieldValues.senderFullName) fieldValues.senderFullName = sender.name;
         if (sender.addressLine1 && !fieldValues.senderAddressLine1) fieldValues.senderAddressLine1 = sender.addressLine1;
+        if (sender.addressLine2 && !fieldValues.senderAddressLine2) fieldValues.senderAddressLine2 = sender.addressLine2;
         if (sender.city && !fieldValues.senderCity) fieldValues.senderCity = sender.city;
         if (sender.state && !fieldValues.senderState) fieldValues.senderState = sender.state;
         if (sender.zip && !fieldValues.senderZip) fieldValues.senderZip = sender.zip;
@@ -373,6 +360,7 @@ export function useAgentHydration({
 
     return () => {
       isMounted = false;
+      if (fetchedStageIdRef.current === fetchKey) fetchedStageIdRef.current = null;
     };
   }, [activeStageId, notice, fetchCount, currentValues.consumerResidenceState, currentValues.propertyState]);
 
@@ -386,8 +374,9 @@ export function useAgentHydration({
   }, [serverStageData, urlParamExtraction.values]);
 
   const hydratedTier = useMemo<MailTierId | null>(() => {
-    return urlParamExtraction.tier || (serverStageData ? serverStageData.tier : null);
-  }, [urlParamExtraction.tier, serverStageData]);
+    if (urlParamExtraction.explicitKeys.includes('tier')) return urlParamExtraction.tier;
+    return serverStageData?.tier || urlParamExtraction.tier;
+  }, [urlParamExtraction, serverStageData]);
 
   // Staged Source computation
   const stagedSource = useMemo<'stage' | 'url_params' | null>(() => {

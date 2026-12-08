@@ -35,25 +35,25 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
   completedFieldsCount,
   totalFieldsCount,
   isSignatureAdopted,
-  isValid = false,
+  isValid,
   onNextRequiredField,
   onProceedToCheckout,
   mobileView,
   onToggleMobileView,
   docketId,
 }) => {
-  const isDetailsComplete = isValid || (completedFieldsCount >= totalFieldsCount && totalFieldsCount > 0);
+  const isDetailsComplete = isValid ?? (completedFieldsCount >= totalFieldsCount && totalFieldsCount > 0);
   const percentComplete = Math.min(
     100,
-    Math.round((completedFieldsCount / Math.max(totalFieldsCount, 1)) * 100)
+    Math.max(0, Math.round((completedFieldsCount / Math.max(totalFieldsCount, 1)) * 100))
   );
 
   return (
-    <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 text-white px-4 py-3 sm:px-6 shadow-md">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+    <header className="relative md:sticky md:top-0 z-40 [&_button]:min-h-11 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-sky-400 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 text-white px-4 py-3 sm:px-6 shadow-md">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
         {/* Brand, Docket ID & Stage Status Badge */}
         <div className="flex items-center gap-3">
-          <a href="/" className="font-bold tracking-tight text-white flex items-center gap-1.5 hover:text-sky-400 transition">
+          <a href="/" className="min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 font-bold tracking-tight text-white flex items-center gap-1.5 hover:text-sky-400 transition">
             <span className="w-2.5 h-2.5 rounded-full bg-sky-500 animate-pulse" />
             <span className="text-base font-extrabold tracking-tight">DocketStamp</span>
           </a>
@@ -83,13 +83,13 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
         </div>
 
         {/* Progress & Counter */}
-        <div className="flex items-center gap-4">
-          <div className="hidden sm:flex flex-col items-end">
-            <div className="text-xs font-mono text-slate-300">
+        <div className="min-w-0 w-full md:w-auto flex flex-wrap items-center gap-3">
+          <div className="flex flex-col items-start md:items-end">
+            <div role="status" aria-live="polite" className="text-xs font-mono text-slate-300">
               <span className="font-bold text-white">{completedFieldsCount}</span> of{' '}
               <span className="text-slate-400">{totalFieldsCount}</span> Details Completed
             </div>
-            <div className="w-32 h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+            <div role="progressbar" aria-label="Letter details completed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentComplete} className="w-32 h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
               <div
                 className={`h-full transition-all duration-300 ${
                   isDetailsComplete && isSignatureAdopted
@@ -113,7 +113,7 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
           </button>
 
           {/* Next Action Buttons */}
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {!isDetailsComplete ? (
               <button
                 type="button"
@@ -136,7 +136,7 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
               <button
                 type="button"
                 onClick={onProceedToCheckout}
-                className={`${mobileView === 'drawer' ? 'hidden md:flex' : 'flex'} px-4 py-2 rounded font-mono text-xs font-bold uppercase tracking-wider transition-all items-center gap-2 whitespace-nowrap bg-emerald-600 hover:bg-emerald-500 text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] cursor-pointer`}
+                className={`flex min-w-0 px-4 py-2 rounded font-mono text-xs font-bold uppercase tracking-wider transition-all items-center gap-2 text-left bg-emerald-600 hover:bg-emerald-500 text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] cursor-pointer`}
               >
                 <span>Choose delivery and pay</span>
                 <span>→</span>

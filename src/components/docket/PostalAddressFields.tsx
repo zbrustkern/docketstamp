@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { STATE_STATUTES } from '@/lib/docket/data/state-statutes';
 import type { NoticeFieldConfig } from '@/lib/docket/types';
 import type {
@@ -55,6 +55,7 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
   propertyAddressKey,
   postalCodeLookup,
 }) => {
+  const id = useId();
   const address = getAddressFieldValues(values, role, propertyAddressKey);
   const roleCopy = ROLE_COPY[role];
   const [suggestionState, setSuggestionState] = useState<PostalCodeSuggestionState>(
@@ -95,12 +96,15 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
       return;
     }
 
+    let cancelled = false;
+    const requestAddress = JSON.stringify(address);
     const requestId = ++requestIdRef.current;
     const editRevision = editRevisionRef.current;
     setSuggestionState(startPostalCodeLookup(requestId, zip, editRevision));
 
     Promise.resolve().then(() => postalCodeLookup(zip)).then(
       (locations) => {
+        if (cancelled || requestId !== requestIdRef.current || JSON.stringify(currentAddressRef.current) !== requestAddress) return;
         const currentZip = normalizeUsZip(currentAddressRef.current.zip) || '';
         setSuggestionState((current) =>
           finishPostalCodeLookup(current, {
@@ -114,6 +118,7 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
         );
       },
       () => {
+        if (cancelled || requestId !== requestIdRef.current || JSON.stringify(currentAddressRef.current) !== requestAddress) return;
         const currentZip = normalizeUsZip(currentAddressRef.current.zip) || '';
         setSuggestionState((current) =>
           failPostalCodeLookup(current, {
@@ -129,9 +134,10 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
 
     return () => {
       // Invalidate late responses when ZIP, role, or lookup adapter changes.
+      cancelled = true;
       requestIdRef.current += 1;
     };
-  }, [address.zip, postalCodeLookup]);
+  }, [address.zip, role, propertyAddressKey, postalCodeLookup]);
 
   const commitPart = (part: AddressPart, value: string) => {
     editRevisionRef.current += 1;
@@ -154,146 +160,67 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
     commitPart('state', suggestion.state.toUpperCase());
   };
 
-  const primaryKey = getAddressFieldKey(role, 'line1', propertyAddressKey);
-  const fieldShell = (isActive: boolean, hasError: boolean) =>
-    `w-full bg-slate-800 border rounded px-3 py-2 text-base text-white focus:outline-none focus:ring-2 focus:ring-sky-500 placeholder-slate-500 ${
-      hasError ? 'border-rose-500 ring-1 ring-rose-500/50' : isActive ? 'border-sky-500' : 'border-slate-700'
-    }`;
-
-  const renderError = (key: string) => {
-    const error = errorFor?.(key);
-    return error ? <p className="mt-1 text-[11px] text-rose-400" role="alert">{error}</p> : null;
-  };
+  const autocompleteSection = role === 'senderMailing' ? 'sender' : role === 'recipientDestination' ? 'recipient' : 'property';
+  const parts: { part: AddressPart; label: string; autocomplete: string; maxLength: number }[] = [
+    { part: 'line1', label: primaryField?.label || `${roleCopy.noun} street address`, autocomplete: 'address-line1', maxLength: primaryField?.maxLength || 100 },
+    { part: 'line2', label: `${roleCopy.noun} unit, apartment, or suite`, autocomplete: 'address-line2', maxLength: 60 },
+    { part: 'city', label: `${roleCopy.noun} city`, autocomplete: 'address-level2', maxLength: 100 },
+    { part: 'state', label: stateField?.label || roleCopy.stateLabel, autocomplete: 'address-level1', maxLength: 2 },
+    { part: 'zip', label: `${roleCopy.noun} ZIP code`, autocomplete: 'postal-code', maxLength: 10 },
+  ];
 
   return (
-    <div className="space-y-3" data-testid={`${role}-address-fields`}>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor={`${role}-line1`} className="text-xs font-medium text-slate-300">
-            {primaryField?.label || `${roleCopy.noun} street address`}
-          </label>
-          {primaryField && (
-            <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-              [ {primaryField.docusignTagLabel} ]
-            </span>
-          )}
-        </div>
-        {primaryField?.helperText && (
-          <p className="text-[11px] text-slate-400 leading-tight">{primaryField.helperText}</p>
-        )}
-        <input
-          id={`${role}-line1`}
-          type="text"
-          ref={(element) => { inputRefs.current.line1 = element || undefined; }}
-          aria-label={`${roleCopy.noun} street address`}
-          value={address.line1}
-          maxLength={primaryField?.maxLength || 100}
-          placeholder={
-            role === 'rentalProperty'
-              ? 'Street address (e.g., 742 Evergreen Terrace)'
-              : role === 'senderMailing'
-              ? 'Sender mailing / return street address'
-              : 'Landlord or management mailing street address'
-          }
-          onChange={(event) => commitPart('line1', event.target.value)}
-          onFocus={() => onFieldFocus?.(primaryKey)}
-          onBlur={() => onFieldBlur?.(primaryKey)}
-          autoComplete="address-line1"
-          className={fieldShell(activeFieldKey === primaryKey, Boolean(errorFor?.(primaryKey)))}
-        />
-        {renderError(primaryKey)}
-      </div>
-
-      <input
-        type="text"
-        ref={(element) => { inputRefs.current.line2 = element || undefined; }}
-        aria-label={`${roleCopy.noun} unit, apartment, or suite`}
-        value={address.line2}
-        maxLength={60}
-        onChange={(event) => commitPart('line2', event.target.value)}
-        onFocus={() => onFieldFocus?.(getAddressFieldKey(role, 'line2', propertyAddressKey))}
-        onBlur={() => onFieldBlur?.(getAddressFieldKey(role, 'line2', propertyAddressKey))}
-        placeholder="Unit, apartment, or suite (optional)"
-        autoComplete="address-line2"
-        className={fieldShell(
-          activeFieldKey === getAddressFieldKey(role, 'line2', propertyAddressKey),
-          Boolean(errorFor?.(getAddressFieldKey(role, 'line2', propertyAddressKey)))
-        )}
-      />
-      {renderError(getAddressFieldKey(role, 'line2', propertyAddressKey))}
-
-      {stateField && (
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor={`${role}-state`} className="text-[10px] leading-tight text-slate-300">
-            Rental property state · {stateField.label}
-          </label>
-          <span className="text-[8px] font-mono text-amber-300 whitespace-nowrap">
-            [ {stateField.docusignTagLabel} ]
-          </span>
-        </div>
-      )}
-      <div className="grid grid-cols-12 gap-2">
-        <div className="col-span-5 space-y-1">
-          <input
-            type="text"
-            ref={(element) => { inputRefs.current.city = element || undefined; }}
-            aria-label={`${roleCopy.noun} city`}
-            value={address.city}
-            onChange={(event) => commitPart('city', event.target.value)}
-            onFocus={() => onFieldFocus?.(getAddressFieldKey(role, 'city', propertyAddressKey))}
-            onBlur={() => onFieldBlur?.(getAddressFieldKey(role, 'city', propertyAddressKey))}
-            placeholder="City"
-            autoComplete="address-level2"
-            className={fieldShell(
-              activeFieldKey === getAddressFieldKey(role, 'city', propertyAddressKey),
-              Boolean(errorFor?.(getAddressFieldKey(role, 'city', propertyAddressKey)))
+    <fieldset className="min-w-0 space-y-3" data-testid={`${role}-address-fields`}>
+      <legend className="sr-only">{roleCopy.noun} address</legend>
+      {parts.map(({ part, label, autocomplete, maxLength }) => {
+        const key = getAddressFieldKey(role, part, propertyAddressKey);
+        const fieldId = `${id}-${part}`;
+        const error = errorFor?.(key);
+        const help = part === 'line1' ? primaryField?.helperText : undefined;
+        const required = part !== 'line2';
+        const tag = part === 'line1' ? primaryField?.docusignTagLabel : part === 'state' ? stateField?.docusignTagLabel : undefined;
+        const controlProps = {
+          id: fieldId,
+          name: key,
+          'data-field-key': key,
+          'aria-label': part === 'state' ? roleCopy.stateLabel : label,
+          'aria-invalid': Boolean(error),
+          'aria-describedby': [help && `${fieldId}-help`, error && `${fieldId}-error`].filter(Boolean).join(' ') || undefined,
+          required,
+          value: address[part],
+          autoComplete: `section-${autocompleteSection} ${autocomplete}`,
+          onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => commitPart(part, event.target.value),
+          onFocus: () => onFieldFocus?.(key),
+          onBlur: () => onFieldBlur?.(key),
+          className: `block min-h-11 min-w-0 w-full scroll-mt-32 rounded border bg-slate-800 px-3 py-2 text-base text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500 ${error ? 'border-rose-500' : activeFieldKey === key ? 'border-sky-500' : 'border-slate-700'}`,
+        };
+        return (
+          <div key={part} className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor={fieldId} className="text-xs font-medium text-slate-300">
+                {label} <span className="text-slate-400">({required ? 'required' : 'optional'})</span>
+              </label>
+              {tag && <span className="text-[9.5px] font-mono text-amber-300">[ {tag} ]</span>}
+            </div>
+            {help && <p id={`${fieldId}-help`} className="text-xs text-slate-400">{help}</p>}
+            {part === 'state' ? (
+              <select {...controlProps} ref={(element) => { inputRefs.current[part] = element || undefined; }}>
+                <option value="">Choose a state</option>
+                {Object.values(STATE_STATUTES).map((state) => (
+                  <option key={state.stateCode} value={state.stateCode}>{state.stateName}</option>
+                ))}
+              </select>
+            ) : (
+              <input {...controlProps} type="text" maxLength={maxLength}
+                ref={(element) => { inputRefs.current[part] = element || undefined; }}
+                inputMode={part === 'zip' ? 'numeric' : undefined}
+                placeholder={part === 'line1' ? 'Street address or P.O. Box' : part === 'zip' ? '12345 or 12345-6789' : undefined}
+              />
             )}
-          />
-          {renderError(getAddressFieldKey(role, 'city', propertyAddressKey))}
-        </div>
-        <div className="col-span-3 space-y-1">
-          <select
-            id={`${role}-state`}
-            ref={(element) => { inputRefs.current.state = element || undefined; }}
-            aria-label={roleCopy.stateLabel}
-            value={address.state}
-            onChange={(event) => commitPart('state', event.target.value)}
-            onFocus={() => onFieldFocus?.(getAddressFieldKey(role, 'state', propertyAddressKey))}
-            onBlur={() => onFieldBlur?.(getAddressFieldKey(role, 'state', propertyAddressKey))}
-            autoComplete="address-level1"
-            className={`w-full px-1.5 ${fieldShell(
-              activeFieldKey === getAddressFieldKey(role, 'state', propertyAddressKey),
-              Boolean(errorFor?.(getAddressFieldKey(role, 'state', propertyAddressKey)))
-            )}`}
-          >
-            <option value="">ST</option>
-            {Object.keys(STATE_STATUTES).map((state) => (
-              <option key={state} value={state}>{state}</option>
-            ))}
-          </select>
-          {renderError(getAddressFieldKey(role, 'state', propertyAddressKey))}
-        </div>
-        <div className="col-span-4 space-y-1">
-          <input
-            type="text"
-            ref={(element) => { inputRefs.current.zip = element || undefined; }}
-            aria-label={`${roleCopy.noun} ZIP code`}
-            value={address.zip}
-            maxLength={10}
-            onChange={(event) => commitPart('zip', event.target.value)}
-            onFocus={() => onFieldFocus?.(getAddressFieldKey(role, 'zip', propertyAddressKey))}
-            onBlur={() => onFieldBlur?.(getAddressFieldKey(role, 'zip', propertyAddressKey))}
-            placeholder="ZIP"
-            autoComplete="postal-code"
-            inputMode="numeric"
-            className={fieldShell(
-              activeFieldKey === getAddressFieldKey(role, 'zip', propertyAddressKey),
-              Boolean(errorFor?.(getAddressFieldKey(role, 'zip', propertyAddressKey)))
-            )}
-          />
-          {renderError(getAddressFieldKey(role, 'zip', propertyAddressKey))}
-        </div>
-      </div>
+            {error && <p id={`${fieldId}-error`} className="text-xs text-rose-400" role="alert">{error}</p>}
+          </div>
+        );
+      })}
 
       {suggestionState.status === 'unavailable' && (
         <p className="text-[11px] text-slate-400" role="status">
@@ -324,7 +251,7 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
             Existing city/state values are preserved. Edit them manually if needed.
           </p>
         ) : (
-          <div className="flex items-center justify-between gap-3 rounded border border-sky-800 bg-sky-950/50 p-2.5">
+          <div className="flex flex-col items-start gap-3 rounded border border-sky-800 bg-sky-950/50 p-2.5">
             <div>
               <p className="text-[11px] text-sky-200" role="status">
                 Postal city/state suggestion: {suggestionState.suggestion.city}, {suggestionState.suggestion.state}
@@ -344,13 +271,13 @@ export const PostalAddressFields: React.FC<PostalAddressFieldsProps> = ({
             <button
               type="button"
               onClick={handleUseSuggestion}
-              className="shrink-0 rounded bg-sky-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-600"
+              className="min-h-11 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 bg-sky-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-600"
             >
               {role === 'rentalProperty' ? 'Use for this property' : 'Use for this address'}
             </button>
           </div>
         )
       )}
-    </div>
+    </fieldset>
   );
 };

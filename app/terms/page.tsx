@@ -107,7 +107,7 @@ export default function TermsPage() {
               Typed Signature and User-Provided Information
             </h2>
             <p>
-              When a user adopts a typed signature, DocketStamp records that choice and places the typed signature line (<code>/s/ [Full Name]</code>) on the prepared notice. The user is responsible for reviewing the document and the factual information they supplied. The typed signature line is not a court filing or a sworn statement.
+              You may use a browser assistant you authorize to operate the same controls on your behalf. Saving or opening a draft does not authorize a signature or payment. When you adopt a typed signature, DocketStamp records that choice and places the typed signature line (<code>/s/ [Full Name]</code>) on the prepared notice. You remain responsible for the facts supplied, the recipient, the final letter and the payment you authorize. The typed signature line is not a court filing or a sworn statement.
             </p>
           </section>
         </div>

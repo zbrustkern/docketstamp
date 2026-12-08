@@ -1,6 +1,8 @@
 'use client';
+import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
 
 import Link from 'next/link';
+import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
 import { ArrowRight, FileText, RefreshCw } from 'lucide-react';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
 import {
@@ -13,8 +15,8 @@ import {
   UPL_COMPLIANCE_FOOTER_TEXT,
 } from '@/src/lib/docket/guardrails';
 
-export function LetterLibraryClient() {
-  const availability = useTemplateAvailability();
+export function LetterLibraryClient({ initialAvailability }: { initialAvailability?: PublicAvailabilityResponse | null }) {
+  const availability = useTemplateAvailability(initialAvailability);
   const letters = availability.loading || availability.error
     ? []
     : getAvailableLibraryLetters(availability.data);
@@ -79,11 +81,11 @@ export function LetterLibraryClient() {
             <ul className="grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
               {letters.map((letter) => (
                 <li key={letter.slug}>
-                  <Link href={`/notices/${encodeURIComponent(letter.slug)}`} className="group flex h-full min-h-36 flex-col rounded-xl border border-slate-800 bg-slate-900 p-5 transition hover:border-sky-700 hover:bg-slate-900/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+                  <Link href={`/send/${getSendJobByNoticeSlug(letter.slug)!.jobSlug}`} className="group flex h-full min-h-36 flex-col rounded-xl border border-slate-800 bg-slate-900 p-5 transition hover:border-sky-700 hover:bg-slate-900/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
                     <FileText className="h-5 w-5 text-sky-400" aria-hidden="true" />
                     <span className="mt-3 font-semibold text-white">{letter.displayTitle}</span>
                     <span className="mt-2 flex-1 text-sm leading-relaxed text-slate-400">{letter.subtitle}</span>
-                    <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-sky-300">Start this letter <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" aria-hidden="true" /></span>
+                    <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-sky-300">See sample & mailing options <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" aria-hidden="true" /></span>
                   </Link>
                 </li>
               ))}

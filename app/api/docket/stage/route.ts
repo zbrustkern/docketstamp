@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createStagedDraft, StageDraftRequest } from './stage-store';
+import { createStagedDraft, projectStageResponse, StageDraftRequest } from './stage-store';
 
 export const dynamic = 'force-dynamic';
 
 const CORS_HEADERS = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -42,21 +45,13 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json(
-      {
-        stageId: result.stageId,
-        noticeSlug: result.noticeSlug,
-        reviewUrl: result.reviewUrl,
-        missingRequiredFields: result.missingRequiredFields,
-        previewSummary: result.previewSummary,
-        pricingTiers: result.pricingTiers,
-        expiresAt: result.expiresAt,
-      },
+      projectStageResponse(result),
       { status: 201, headers: CORS_HEADERS }
     );
   } catch (err: any) {
-    console.error('Unhandled error in POST /api/docket/stage:', err);
+    console.error('Stage request failed.');
     return NextResponse.json(
-      { error: err?.message || 'Internal server error while staging draft.', code: 'INTERNAL_ERROR' },
+      { error: 'Draft could not be saved. Please retry.', code: 'INTERNAL_ERROR' },
       { status: 500, headers: CORS_HEADERS }
     );
   }

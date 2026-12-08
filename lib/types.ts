@@ -150,6 +150,9 @@ export interface Order {
   lobTrackingEvents?: any[];
   returnReceiptUrl?: string;
   documentHtml?: string;
+  frozenSenderAddress?: import("@/lib/docket/frozen-review").FrozenReviewAddress;
+  frozenRecipientAddress?: import("@/lib/docket/frozen-review").FrozenReviewAddress;
+  frozenReviewHash?: string;
   documentIntegrityEvidence?: DocumentIntegrityEvidence;
   frontImageUrl?: string;
   printedMessage?: string;

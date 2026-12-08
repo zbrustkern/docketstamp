@@ -97,11 +97,11 @@ Append these 8 high-volume corporate legal departments to `src/lib/docket/data/v
 
 ## 4. AGENTIC HANDOFF & STAGED DRAFT ARCHITECTURE
 
-### 4.1 Core Design Principle ("Agents Stage, Humans Sign & Pay")
-External AI agents (Claude, ChatGPT, browser agents, local CLI tools) must NEVER require an API key, OAuth flow, or wallet balance to prepare a notice.
-- Any agent can stage a partially or fully populated draft via URL parameters, REST (`POST /api/docket/stage`), Remote MCP (`POST /api/mcp`), or client-side WebMCP (`navigator.modelContext`).
-- The agent receives a **1-Tap Review Link**: `https://docketstamp.com/notices/[slug]?stage=DS-STAGE-XXXXXX`.
-- When the human opens the link on mobile/desktop, `<DocumentWorkspace />` hydrates all agent-supplied fields into crisp text on the `8.5x11` sheet, while any missing fields (e.g., sender address or `/s/` signature) glow as clickable Amber `[ REQUIRED ]` DocuSign pills right before Apple Pay checkout.
+### 4.1 Guest preparation and authorized browser operation
+
+Under [Sprint 0018](sprints/SPRINT-0018.md), customers may use their own authorized browser agents to operate the same accessible controls. Preparation requires no account, key, OAuth grant or wallet. A customer can continue in the same browser or privately transfer a seven-day review link to another device. Anyone with that link can open the saved draft.
+
+Neither prefill nor staging grants authority to sign or pay. Require the same explicit typed signature adoption, affirmation, verification, frozen review and payment authorization on every path. Preserve the six invariants and transactional availability checks. WebMCP exposes draft entry, status and preview through document.modelContext with compatibility fallbacks. The agent platform manages its user approval boundary. DocketStamp never infers authorization from the browser identity.
 
 ### 4.2 Four Lightweight Agent Surfaces to Build
 1. **URL Query Param + Staged Draft Hydration (`useAgentHydration` hook in `<DocumentWorkspace />`):**
@@ -111,10 +111,11 @@ External AI agents (Claude, ChatGPT, browser agents, local CLI tools) must NEVER
    - Validates incoming fields against partial Notice Zod schema + `assertNonFitnessEntity()`.
    - Stores draft in DB/cache (7-day TTL) and returns `{ stageId, reviewUrl, missingRequiredFields, previewSummary, pricingTiers }`.
 3. **Stateless Remote MCP Endpoint (`POST /api/mcp`):**
-   - Implements JSON-RPC 2.0 Streamable HTTP MCP transport with 3 tools:
-     - `list_docket_notices`: Lists all 9 Notice Cartridges and their field schemas.
+   - Implements JSON-RPC 2.0 Streamable HTTP MCP transport with four tools.
+     - `list_docket_notices` lists publicly available templates, service URLs, prices and field schemas.
+     - `preview_docket_notice` projects the current draft without saving it.
      - `search_verified_recipients`: Queries `VERIFIED_RECIPIENTS` by brand name or category.
-     - `stage_certified_notice`: Validates inputs, stages a draft, and returns the `reviewUrl` for the human user.
+     - `stage_certified_notice` validates inputs, stages a draft, and returns the private `reviewUrl` and interpolated draft text.
 4. **Discovery Manifests (`src/app/llms.txt/route.ts` & `.well-known/openapi.json`):**
    - Machine-readable instructions for LLMs detailing all 9 notice slugs, verified recipient IDs, URL prefill syntax, and `POST /api/docket/stage` schema.
 

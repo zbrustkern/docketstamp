@@ -39,10 +39,11 @@ test("local scheduling handles DST transitions, leap day, calendar lead days, an
   assert.equal(isDeadlinePast("2026-10-21", "America/Chicago", Date.parse("2026-10-22T12:00:00Z")), true);
 });
 
-test("authenticated CRUD is versioned, ownership-safe, and leaves historical occasions untouched", async () => {
+test("authenticated CRUD is versioned, ownership-safe, and leaves historical occasions untouched", async (t) => {
   const uid = `deadline-test-${crypto.randomUUID()}`;
   const historicalId = `old-${uid}`;
   const now = Date.parse("2026-10-20T12:00:00Z");
+  t.mock.method(Date, "now", () => now);
   const oldSecret = process.env.REMINDER_UNSUBSCRIBE_SECRET;
   process.env.REMINDER_UNSUBSCRIBE_SECRET = "test-only-reminder-secret-32-characters-long";
   const historicRef = firestoreDb.collection("occasion_reminders").doc(historicalId);

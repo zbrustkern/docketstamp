@@ -78,12 +78,6 @@ export const AgentStagedBanner: React.FC<AgentStagedBannerProps> = ({
               <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>SAVED DRAFT NOTICE</span>
             </div>
-            {stageId && (
-              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-mono text-[11px]">
-                <span className="text-slate-500">STAGE ID:</span>
-                <span className="font-bold text-amber-300 tracking-wide">{stageId}</span>
-              </div>
-            )}
           </div>
           <button
             type="button"
@@ -162,13 +156,6 @@ export const AgentStagedBanner: React.FC<AgentStagedBannerProps> = ({
             <span>{tagLabel}</span>
           </div>
 
-          {/* Staged Draft ID Badge */}
-          {stageId && (
-            <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-mono text-[11px]">
-              <span className="text-slate-500">STAGE ID:</span>
-              <span className="font-bold text-sky-300 tracking-wide">{stageId}</span>
-            </div>
-          )}
 
           {/* Completion Status Pill */}
           <div

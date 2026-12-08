@@ -148,6 +148,8 @@ export interface PricingTierMetadata {
   lobExtraService?: 'certified' | 'certified_return_receipt';
   description: string;
   features: string[];
+  records: string[];
+  limitations: string[];
 }
 
 export interface InterpolatedParagraphToken {

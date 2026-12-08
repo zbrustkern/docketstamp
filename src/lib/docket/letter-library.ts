@@ -1,3 +1,4 @@
+import { isPublicTemplateEligible } from './template-policy';
 import { getNoticeBySlug } from './notices';
 import { CHOOSER_LETTERS } from './chooser-routing';
 import type { PublicAvailabilityResponse } from './template-policy';
@@ -19,7 +20,7 @@ export function getAvailableLibraryLetters(
   if (!availability || !Array.isArray(availability.templates)) return [];
   const availableSlugs = new Set(
     availability.templates
-      .filter((entry) => entry && entry.available === true && typeof entry.slug === 'string')
+      .filter((entry) => entry && isPublicTemplateEligible(entry) === true && typeof entry.slug === 'string')
       .map((entry) => entry.slug)
   );
   return CHOOSER_LETTERS.filter((letter) => availableSlugs.has(letter.slug));

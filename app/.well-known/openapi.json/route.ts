@@ -1,3 +1,8 @@
+import { AGENT_CONTRACT_VERSION, STAGE_EXAMPLE, STAGE_INPUT_SCHEMA, PREVIEW_SCHEMA } from '@/src/lib/docket/agent-contract';
+import { publicOrigin } from '@/src/lib/docket/public-origin';
+import { isPublicTemplateEligible } from '@/src/lib/docket/template-policy';
+import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
+import { DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { NextResponse } from 'next/server';
 import { getAllNotices } from '@/src/lib/docket/notices';
 import { getAllVerifiedRecipients } from '@/src/lib/docket/data/verified-recipients';
@@ -21,18 +26,20 @@ export async function OPTIONS() {
 export async function GET() {
   let availability;
   try { availability = await getPublicTemplateAvailability(); } catch { return NextResponse.json({ error: 'Availability is temporarily unavailable.', code: 'AVAILABILITY_UNAVAILABLE' }, { status: 503, headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' } }); }
-  const available = new Set(availability.templates.filter((entry) => entry.available).map((entry) => entry.slug));
+  const available = new Set(availability.templates.filter(isPublicTemplateEligible).map((entry) => entry.slug));
   const notices = getAllNotices().filter((notice) => available.has(notice.slug));
   const recipients = getAllVerifiedRecipients();
 
   const noticeSlugs = notices.map((n) => n.slug);
   const recipientIds = recipients.map((r) => r.id);
 
+  let origin: string;
+  try { origin = publicOrigin(); } catch { return NextResponse.json({ error: 'Public origin unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
   const spec = {
     openapi: '3.0.3',
     info: {
       title: 'DocketStamp Document Preparation & Mailing API',
-      version: '1.0.0',
+      version: AGENT_CONTRACT_VERSION,
       description:
         'API and MCP interface for staging document-preparation requests based on user-provided facts and returning human review links. Templates do not establish legal sufficiency or contract-specific compliance. A human reviews and signs any draft before choosing whether to place a USPS mailing order.',
       contact: {
@@ -40,31 +47,21 @@ export async function GET() {
         url: 'https://docketstamp.com',
       },
     },
-    servers: [
-      {
-        url: 'https://docketstamp.com',
-        description: 'Production Server',
-      },
-      {
-        url: 'https://staging.docketstamp.com',
-        description: 'Staging Server',
-      },
-      {
-        url: 'http://localhost:3000',
-        description: 'Local Development Server',
-      },
-    ],
+    'x-pricing-tiers': DOCKET_PRICING_TIERS,
+    'x-public-jobs': notices.map(n => ({ noticeSlug: n.slug, jobUrl: `${origin}${getSendJobByNoticeSlug(n.slug) ? `/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `/notices/${n.slug}`}`, fields: n.fields })),
+    servers: [{ url: origin, description: 'Configured public environment' }],
     paths: {
       '/api/docket/stage': {
         post: {
           summary: 'Stage a document-preparation request',
           description:
-            'Allows an agent to pre-populate request fields and return a review URL for a human. Directory matches are suggestions; the user must confirm the recipient and any required submission channel. Staging does not send or file a notice.',
+            'Allows an agent to pre-populate request fields and return a review URL for a human. Directory matches are suggestions; the user must confirm the recipient and any required submission channel. Staging does not send or file a notice. Open the private review URL in the same browser or share privately with the customer. The durable save returns provisional draft text and base cents, never a locked total or signature/payment/CASS authority. Correct 400 inputs; recheck 403 availability; retry 503 storage or policy outages. Failed saves return no usable link.',
           operationId: 'stageNoticeDraft',
           requestBody: {
             required: true,
             content: {
               'application/json': {
+                example: STAGE_EXAMPLE,
                 schema: {
                   $ref: '#/components/schemas/StageDraftRequest',
                 },
@@ -72,6 +69,8 @@ export async function GET() {
             },
           },
           responses: {
+            '403': { description: 'Current policy or geography blocks preparation' },
+            '503': { description: 'Storage or policy unavailable; retry, no usable link returned' },
             '201': {
               description: 'Draft staged successfully with 7-day TTL and 1-tap review URL',
               content: {
@@ -113,7 +112,7 @@ export async function GET() {
         get: {
           summary: 'Retrieve a staged notice draft by ID',
           description:
-            'Fetches the pre-populated values and recipient data for a staged notice draft within its 7-day TTL.',
+            'Retrieves private bearer-token draft data within seven days. Responses are no-store. Do not log or publicly share links or contents. Returns 404 when missing or expired and 403 when current policy blocks restoration.',
           operationId: 'getStagedDraft',
           parameters: [
             {
@@ -152,11 +151,14 @@ export async function GET() {
         },
       },
       '/api/mcp': {
+        get: { responses: { '405': { description: 'Streaming unsupported' } } },
+        options: { responses: { '204': { description: 'CORS preflight' } } },
         post: {
           summary: 'Stateless JSON-RPC 2.0 Model Context Protocol (MCP) Streamable HTTP endpoint',
           description:
-            'Enables LLM agents to list templates, search recipient directory suggestions, and stage drafts via standard Model Context Protocol methods (initialize, ping, tools/list, tools/call).',
+            'Stateless zero-auth MCP 2025-06-18, 2025-03-26 missing-header fallback, and existing 2024-11-05 JSON clients. Send Accept: application/json, text/event-stream and negotiated MCP-Protocol-Version. Tools: list_docket_notices, search_verified_recipients, preview_docket_notice (no persistence), stage_certified_notice. Notifications return empty 202; unsupported GET streaming returns 405. Unsupported version headers return 400. Public HTTPS Origin validation and CORS preflight are supported.',
           operationId: 'mcpJsonRpc',
+          parameters: [{ in: 'header', name: 'MCP-Protocol-Version', schema: { type: 'string', enum: ['2025-06-18', '2025-03-26', '2024-11-05'] } }, { in: 'header', name: 'Accept', schema: { type: 'string', example: 'application/json, text/event-stream' } }],
           requestBody: {
             required: true,
             content: {
@@ -168,8 +170,11 @@ export async function GET() {
             },
           },
           responses: {
+            '202': { description: 'Accepted notification; empty body' },
+            '403': { description: 'Invalid Origin' },
+            '406': { description: 'Required Accept pair missing' },
             '200': {
-              description: 'JSON-RPC 2.0 response object',
+              description: 'JSON-RPC 2.0 response object; tool failures use result.isError',
               content: {
                 'application/json': {
                   schema: {
@@ -222,39 +227,12 @@ export async function GET() {
           },
           required: ['addressLine1', 'city', 'state', 'zip'],
         },
-        StageDraftRequest: {
-          type: 'object',
-          properties: {
-            noticeSlug: {
-              $ref: '#/components/schemas/NoticeSlug',
-            },
-            recipientId: {
-              $ref: '#/components/schemas/VerifiedRecipientId',
-            },
-            customRecipient: {
-              $ref: '#/components/schemas/PostalAddress',
-            },
-            sender: {
-              $ref: '#/components/schemas/PostalAddress',
-            },
-            fieldValues: {
-              type: 'object',
-              additionalProperties: true,
-              description: 'Template fields plus explicit policy facts consumerResidenceState and, for tenant notices, propertyState. Do not infer residence from mailing addresses.',
-              properties: {
-                consumerResidenceState: { type: 'string', description: 'Explicit consumer residence state; never recipient state.' },
-                propertyState: { type: 'string', description: 'Explicit tenant property state; must match the deposit citation field when applicable.' },
-              },
-            },
-            recommendedTier: {
-              $ref: '#/components/schemas/MailTier',
-            },
-          },
-          required: ['noticeSlug'],
-        },
+        DraftPreview: PREVIEW_SCHEMA,
+        StageDraftRequest: STAGE_INPUT_SCHEMA,
         StageDraftResponse: {
           type: 'object',
           properties: {
+            ...PREVIEW_SCHEMA.properties,
             stageId: {
               type: 'string',
               example: 'DS-STAGE-84A19F',
@@ -291,6 +269,7 @@ export async function GET() {
         StagedDraftRecord: {
           type: 'object',
           properties: {
+            ...PREVIEW_SCHEMA.properties,
             stageId: { type: 'string' },
             noticeSlug: { type: 'string' },
             noticeTitle: { type: 'string' },
@@ -323,7 +302,8 @@ export async function GET() {
           properties: {
             jsonrpc: { type: 'string', example: '2.0' },
             id: {
-              oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'null' }],
+              oneOf: [{ type: 'string' }, { type: 'number' }],
+              nullable: true,
               example: 1,
             },
             method: {
@@ -341,7 +321,8 @@ export async function GET() {
           properties: {
             jsonrpc: { type: 'string', example: '2.0' },
             id: {
-              oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'null' }],
+              oneOf: [{ type: 'string' }, { type: 'number' }],
+              nullable: true,
             },
             result: { type: 'object' },
             error: {

@@ -1,3 +1,5 @@
+import { getPubliclyEligibleSlugs } from '@/src/lib/docket/template-policy';
+import { SEND_JOBS } from '@/src/lib/docket/send-jobs';
 import { MetadataRoute } from "next";
 import { getAllNotices } from "@/src/lib/docket/notices";
 import { getPublicTemplateAvailability } from "@/lib/template-policy-store";
@@ -49,7 +51,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   let available = new Set<string>();
-  try { available = new Set((await getPublicTemplateAvailability()).templates.filter((entry) => entry.available).map((entry) => entry.slug)); } catch { /* fail closed: no notice URLs */ }
+  try { available = new Set(getPubliclyEligibleSlugs(await getPublicTemplateAvailability())); } catch { /* fail closed: no notice URLs */ }
   const noticeRoutes: MetadataRoute.Sitemap = getAllNotices().filter((n) => available.has(n.slug)).map((n) => ({
     url: `${baseUrl}/notices/${n.slug}`,
     lastModified,
@@ -57,5 +59,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
-  return [...staticRoutes, ...noticeRoutes];
+  const jobRoutes: MetadataRoute.Sitemap = SEND_JOBS.filter(job => available.has(job.noticeSlug)).map(job => ({url: `${baseUrl}/send/${job.jobSlug}`,lastModified,changeFrequency:'weekly',priority:0.8}));
+  return [...staticRoutes, {url:`${baseUrl}/companies`,lastModified,changeFrequency:'weekly',priority:0.7}, ...noticeRoutes, ...jobRoutes];
 }

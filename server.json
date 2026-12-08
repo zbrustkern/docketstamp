@@ -1,0 +1,11 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.docketstamp/docketstamp",
+  "title": "DocketStamp",
+  "description": "Discover administrative mailing templates, preview deterministic notices, and stage drafts for review.",
+  "version": "0.1.0",
+  "websiteUrl": "https://docketstamp.com",
+  "remotes": [
+    { "type": "streamable-http", "url": "https://docketstamp.com/api/mcp" }
+  ]
+}

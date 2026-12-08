@@ -69,6 +69,7 @@ export function getOrderHistoryPresentation(order: Order) {
     providerReference: postal.provider === "unknown" ? undefined : postal.reference,
     trackingUrl,
     trackingNumber,
+    returnReceiptUrl: postal.provider === "lob" ? safeTrackingUrl(order.returnReceiptUrl) : undefined,
     mailedDate: mailedDate || "Not available",
     docketReference: order.docketId || order.docketNumber || "Not available",
     serviceLevel: order.serviceLevel || "Not available",

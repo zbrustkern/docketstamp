@@ -394,10 +394,10 @@ describe('S7 Release Candidate Verification Suite', () => {
     it('enforces accurate 2-step checkout button copy', () => {
       const modalSource = fs.readFileSync(path.join(process.cwd(), 'src/components/docket/CheckoutModal.tsx'), 'utf8');
 
-      // Step 1: Continue to payment — $X
-      assert.ok(modalSource.includes('Continue to payment — {currentTierMeta.formattedPrice}'), 'Step 1 button copy states the selected service price');
+      // Step 1: Lock and review letter — $X
+      assert.ok(modalSource.includes('Lock and review letter — {currentTierMeta.formattedPrice}'), 'Step 1 button copy states the selected service price');
       // Step 2: payment authorizes order submission; postal handling is a later event
-      assert.ok(modalSource.includes('Pay {currentTierMeta.formattedPrice} and submit order'), 'Step 2 button copy accurately describes payment and order submission');
+      assert.ok(modalSource.includes('Pay ${(lockedAttempt.amountCents / 100).toFixed(2)} and submit order'), 'Step 2 button copy accurately describes payment and order submission');
     });
 
     it('enforces fulfillment idempotency on /api/checkout/confirm-order', async () => {

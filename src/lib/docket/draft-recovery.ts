@@ -62,6 +62,7 @@ export interface StoredNoticeDraft {
   userValues: Record<string, string>;
   selectedRecipientId?: string | null;
   selectedTier?: MailTierId;
+  tierExplicit?: boolean;
   docketId?: string;
   savedAt: number;
   draftId?: string;
@@ -493,6 +494,7 @@ export function saveNoticeDraft(
     userValues: Record<string, string>;
     selectedRecipientId?: string | null;
     selectedTier?: MailTierId;
+    tierExplicit?: boolean;
     docketId?: string;
     draftId?: string;
     draftRevision?: number;
@@ -507,6 +509,7 @@ export function saveNoticeDraft(
       userValues: draft.userValues,
       selectedRecipientId: draft.selectedRecipientId || null,
       selectedTier: draft.selectedTier,
+      tierExplicit: draft.tierExplicit,
       docketId: draft.docketId,
       savedAt: Date.now(),
       draftId: draft.draftId,
@@ -590,6 +593,7 @@ export interface ResolvedWorkspaceDraft {
   selectedTier: MailTierId;
   selectedRecipientId: string | null;
   explicitKeys: Set<string>;
+  tierExplicit: boolean;
   explicitRecipientId: string | null;
 }
 
@@ -617,6 +621,7 @@ export function resolveInitialWorkspaceDraft({
   const explicitKeys = new Set<string>();
   const explicitValues: Record<string, string> = {};
   let explicitTier: MailTierId | null = null;
+  let recipientTier: MailTierId | null = null;
   let explicitRecipientId: string | null = null;
 
   // 1. Parse searchParams (or window.location.search fallback)
@@ -649,7 +654,7 @@ export function resolveInitialWorkspaceDraft({
           explicitKeys.add(k);
         }
         if (rec.recommendedTier && VALID_TIERS.has(rec.recommendedTier)) {
-          explicitTier = rec.recommendedTier;
+          recipientTier = rec.recommendedTier;
         }
       }
     }
@@ -690,7 +695,10 @@ export function resolveInitialWorkspaceDraft({
   }
 
   // 2. Load session draft
-  const sessionDraft = loadNoticeDraft(notice.slug, accountContext);
+  // A portable draft is its own source of facts. Never merge another person's
+  // tab-scoped values into a link, including while its retrieval is pending.
+  const sessionDraft = params?.get('stage') || params?.get('stageId')
+    ? null : loadNoticeDraft(notice.slug, accountContext);
 
   // 3. Assemble final user values:
   // Base: initialValues
@@ -721,6 +729,8 @@ export function resolveInitialWorkspaceDraft({
   // Resolve tier
   const finalTier: MailTierId =
     explicitTier ||
+    (sessionDraft?.tierExplicit ? sessionDraft.selectedTier : null) ||
+    recipientTier ||
     (sessionDraft?.selectedTier && VALID_TIERS.has(sessionDraft.selectedTier)
       ? sessionDraft.selectedTier
       : notice.recommendedTier);
@@ -732,6 +742,7 @@ export function resolveInitialWorkspaceDraft({
   return {
     userValues: finalValues,
     selectedTier: finalTier,
+    tierExplicit: !!explicitTier || !!sessionDraft?.tierExplicit,
     selectedRecipientId: finalRecipientId,
     explicitKeys,
     explicitRecipientId,

@@ -77,14 +77,14 @@ test("concurrent replay and out-of-order Lob events preserve monotonic postal st
     lobTrackingNumber: undefined,
   }));
 
-  const delivered = event("evt-delivered-monotonic", "letter.delivered", 1_780_000_000, id, "tracking-delivered");
+  const delivered = event(`evt-delivered-monotonic-${id}`, "letter.delivered", 1_780_000_000, id, "tracking-delivered");
   const parallel = await Promise.all([sendEvent(delivered), sendEvent(delivered)]);
   const parallelBodies = await Promise.all(parallel.map((response) => response.json() as Promise<Record<string, unknown>>));
   assert.equal(parallel.every((response) => response.status === 200), true);
   assert.equal(parallelBodies.filter((body) => body.duplicate === true).length, 1);
 
-  const transit = await sendEvent(event("evt-old-transit", "letter.in_transit", 1_770_000_000, id, "tracking-stale"));
-  const mailed = await sendEvent(event("evt-old-mailed", "letter.mailed", 1_760_000_000, id, "tracking-stale"));
+  const transit = await sendEvent(event(`evt-old-transit-${id}`, "letter.in_transit", 1_770_000_000, id, "tracking-stale"));
+  const mailed = await sendEvent(event(`evt-old-mailed-${id}`, "letter.mailed", 1_760_000_000, id, "tracking-stale"));
   assert.equal(transit.status, 200);
   assert.equal(mailed.status, 200);
 

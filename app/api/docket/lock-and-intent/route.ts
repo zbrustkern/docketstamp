@@ -1,3 +1,5 @@
+import { freezeMailingAddress, persistedFrozenReview } from '@/lib/docket/frozen-review-server';
+import { computeFrozenReviewHash } from '@/lib/docket/frozen-review';
 import { sanitizeAcquisition, sanitizeRawClicks } from '@/lib/acquisition';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -24,6 +26,10 @@ import { resolvePaymentMode } from '@/lib/payment-mode';
 import { serverEnvironment } from '@/lib/admin-console/commands/access';
 import { getMarketingConsentFromRequest } from '@/lib/admin-console/advertising/consent';
 
+function privateJson(body: unknown, init: ResponseInit = {}) {
+  return NextResponse.json(body, { ...init, headers: { ...init.headers, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow, noarchive' } });
+}
+
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -44,7 +50,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return NextResponse.json({ error: 'Checkout request must be an object.' }, { status: 400 });
+      return privateJson({ error: 'Checkout request must be an object.' }, { status: 400 });
     }
 
     const {
@@ -75,7 +81,7 @@ export async function POST(req: NextRequest) {
 
     const noticeKey = slug || noticeSlug;
     if (!noticeKey) {
-      return NextResponse.json(
+      return privateJson(
         { error: 'Notice template slug is required.' },
         { status: 400 }
       );
@@ -84,7 +90,7 @@ export async function POST(req: NextRequest) {
     // 1. Resolve Notice Cartridge
     const notice = getNoticeBySlug(noticeKey);
     if (!notice) {
-      return NextResponse.json(
+      return privateJson(
         { error: `Notice template '${noticeKey}' not found.` },
         { status: 404 }
       );
@@ -100,7 +106,7 @@ export async function POST(req: NextRequest) {
       // the post-parse shared checks. Convert that deliberate rejection into
       // the stable public conflict response instead of a generic 500.
       if (err instanceof ConflictOfInterestError) {
-        return NextResponse.json(
+        return privateJson(
           {
             error: err.message,
             code: 'CONFLICT_OF_INTEREST',
@@ -112,7 +118,7 @@ export async function POST(req: NextRequest) {
       throw err;
     }
     if (!validatedInput.success) {
-      return NextResponse.json(
+      return privateJson(
         {
           error: 'Document fields failed validation.',
           details: validatedInput.issues,
@@ -156,7 +162,7 @@ export async function POST(req: NextRequest) {
 
     const addressEvidenceValues = verificationEvidence && typeof verificationEvidence === 'object' ? verificationEvidence : {};
     if (!isMailingReadyForCheckout()) {
-      return NextResponse.json({ error: 'Mailing checkout is temporarily unavailable. Nothing was charged.', code: 'MAILING_UNAVAILABLE' }, { status: 503 });
+      return privateJson({ error: 'Mailing checkout is temporarily unavailable. Nothing was charged.', code: 'MAILING_UNAVAILABLE' }, { status: 503 });
     }
     const allowedAddressProviderModes = process.env.NODE_ENV === 'test'
       ? ['live_cass', 'staging_mock_cass', 'local_mock'] as const
@@ -195,7 +201,7 @@ export async function POST(req: NextRequest) {
       recipientEvidencePayload?.providerMode,
     ];
     if ((addressEvidenceValues.sender && !senderEvidencePayload) || (addressEvidenceValues.recipient && !recipientEvidencePayload)) {
-      return NextResponse.json({ error: 'Address verification is stale or does not match this draft revision. Verify the current addresses again.', code: 'ADDRESS_VERIFICATION_STALE' }, { status: 409 });
+      return privateJson({ error: 'Address verification is stale or does not match this draft revision. Verify the current addresses again.', code: 'ADDRESS_VERIFICATION_STALE' }, { status: 409 });
     }
     // Older clients may not send signed review evidence. In that case verify
     // the exact submitted addresses server-side; if CASS changes one, require
@@ -211,7 +217,7 @@ export async function POST(req: NextRequest) {
         city: address.city || '', state: address.state || '', zip: address.zip || '',
       });
       if (!verification.valid || !verification.standardizedAddress) {
-        return NextResponse.json({ error: 'A mailing address could not be verified. Review it and try again.', code: 'ADDRESS_VERIFICATION_FAILED', role, detail: verification.error || verification.deliverability }, { status: 422 });
+        return privateJson({ error: 'A mailing address could not be verified. Review it and try again.', code: 'ADDRESS_VERIFICATION_FAILED', role, detail: verification.error || verification.deliverability }, { status: 422 });
       }
       const normalized = verification.standardizedAddress;
       const normalizedZip = `${normalized.zip_code || ''}${normalized.zip_code_plus_4 ? `-${normalized.zip_code_plus_4}` : ''}`;
@@ -221,7 +227,7 @@ export async function POST(req: NextRequest) {
         || comparableAddressPart(address.state) !== comparableAddressPart(normalized.state)
         || comparableAddressPart(String(address.zip || '').replace(/-/g, '')) !== comparableAddressPart(normalizedZip.replace(/-/g, ''));
       if (changed) {
-        return NextResponse.json({
+        return privateJson({
           error: 'The postal service suggested a change. Review and accept the standardized address before checkout.',
           code: 'ADDRESS_NORMALIZATION_REVIEW_REQUIRED', role,
           suggestedAddress: { name: normalized.recipient, addressLine1: normalized.primary_line, addressLine2: normalized.secondary_line || '', city: normalized.city, state: normalized.state, zip: normalizedZip },
@@ -256,7 +262,7 @@ export async function POST(req: NextRequest) {
       if (safeRecipientAddress.company) assertNonFitnessEntity(safeRecipientAddress.company);
     } catch (err: unknown) {
       if (err instanceof ConflictOfInterestError) {
-        return NextResponse.json(
+        return privateJson(
           {
             error: err.message,
             code: 'CONFLICT_OF_INTEREST',
@@ -275,7 +281,7 @@ export async function POST(req: NextRequest) {
       typeof signatureAdoption.signerName !== 'string' ||
       !signatureAdoption.signerName.trim()
     ) {
-      return NextResponse.json(
+      return privateJson(
         {
           error: 'Adopt the typed signature and confirm the affirmation before checkout.',
           code: 'SIGNATURE_ADOPTION_REQUIRED',
@@ -289,7 +295,7 @@ export async function POST(req: NextRequest) {
       tier || selectedTier || notice.recommendedTier || 'certified';
     const tierMeta = DOCKET_PRICING_TIERS[activeTier];
     if (!tierMeta) {
-      return NextResponse.json(
+      return privateJson(
         { error: `Invalid mail service tier '${activeTier}'.` },
         { status: 400 }
       );
@@ -331,7 +337,7 @@ export async function POST(req: NextRequest) {
 
     const physicalFit = assessPhysicalFit(interpolatedDoc);
     if (!physicalFit.fits) {
-      return NextResponse.json({
+      return privateJson({
         error: physicalFit.failure === 'address_length'
           ? 'Shorten the mailing names, company, or address lines to fit standard postal address limits.'
           : 'This letter is too long for one printed page. Shorten the longest filled details, then review it again before continuing.',
@@ -343,7 +349,7 @@ export async function POST(req: NextRequest) {
     const frozenHtmlPayload = renderLobHtmlPayload(interpolatedDoc);
     const adoptedSignerName = signatureAdoption.signerName.trim();
     if (adoptedSignerName !== interpolatedDoc.signatureBlock.signerName) {
-      return NextResponse.json(
+      return privateJson(
         { error: 'The adopted signer must match the name on the document.', code: 'SIGNER_MISMATCH' },
         { status: 400 }
       );
@@ -416,10 +422,10 @@ export async function POST(req: NextRequest) {
       scopeId,
     });
     if (attemptReservation.kind === 'conflict') {
-      return NextResponse.json({ error: 'This idempotency key was already used for different checkout details.', code: 'IDEMPOTENCY_KEY_REUSED' }, { status: 409 });
+      return privateJson({ error: 'This idempotency key was already used for different checkout details.', code: 'IDEMPOTENCY_KEY_REUSED' }, { status: 409 });
     }
     if (attemptReservation.kind === 'active_attempt') {
-      return NextResponse.json({ error: 'Resolve the previous checkout attempt before creating another payment.', code: 'CHECKOUT_ATTEMPT_ACTIVE', attemptId: attemptReservation.attempt.attemptId, state: attemptReservation.attempt.state }, { status: 409 });
+      return privateJson({ error: 'Resolve the previous checkout attempt before creating another payment.', code: 'CHECKOUT_ATTEMPT_ACTIVE', attemptId: attemptReservation.attempt.attemptId, state: attemptReservation.attempt.state }, { status: 409 });
     }
     if (attemptReservation.kind === 'replay') {
       let prior = attemptReservation.attempt;
@@ -428,17 +434,21 @@ export async function POST(req: NextRequest) {
         if (prior.state === 'creating') {
           // The original request can still be committing its policy-bound
           // snapshot. Absence is not proof that the creator has stopped.
-          return NextResponse.json({ error: 'Checkout initialization is still in progress. Retry this same request.', code: 'CHECKOUT_ATTEMPT_BUSY', attemptId: prior.attemptId }, { status: 409 });
+          return privateJson({ error: 'Checkout initialization is still in progress. Retry this same request.', code: 'CHECKOUT_ATTEMPT_BUSY', attemptId: prior.attemptId }, { status: 409 });
         }
-        return NextResponse.json({ error: 'The prior checkout snapshot could not be loaded.', code: 'CHECKOUT_ATTEMPT_UNAVAILABLE' }, { status: 503 });
+        return privateJson({ error: 'The prior checkout snapshot could not be loaded.', code: 'CHECKOUT_ATTEMPT_UNAVAILABLE' }, { status: 503 });
       }
+      if (!['creating', 'locked'].includes(prior.state) || priorOrder.status !== 'PENDING_PAYMENT') {
+        return privateJson({ error: 'This checkout is no longer awaiting payment. Resolve its status before continuing.', code: 'CHECKOUT_REVIEW_NOT_CURRENT' }, { status: 409 });
+      }
+      const frozenReview = persistedFrozenReview(priorOrder, prior);
       if (prior.amountInCents > 0) {
         let currentMode;
         try { currentMode = resolvePaymentMode(); } catch { currentMode = undefined; }
         const persistedMode = prior.paymentMode || priorOrder.paymentMode;
         if (!persistedMode || !currentMode || persistedMode !== currentMode || priorOrder.paymentMode !== persistedMode ||
             (prior.paymentMode && prior.paymentMode !== persistedMode)) {
-          return NextResponse.json({ error: 'The saved checkout payment mode cannot be safely resumed in this runtime.', code: 'CHECKOUT_PAYMENT_MODE_MISMATCH' }, { status: 409 });
+          return privateJson({ error: 'The saved checkout payment mode cannot be safely resumed in this runtime.', code: 'CHECKOUT_PAYMENT_MODE_MISMATCH' }, { status: 409 });
         }
       }
       if (prior.state === 'creating' && prior.amountInCents > 0 && !prior.paymentIntentId && priorOrder.status === 'PENDING_PAYMENT') {
@@ -467,7 +477,8 @@ export async function POST(req: NextRequest) {
         });
         await updateOrderAttemptState(prior.orderId, prior);
       }
-      return NextResponse.json({
+      return privateJson({
+        ...frozenReview,
         orderId: prior.orderId,
         viewToken: priorOrder.viewToken,
         clientSecret: prior.clientSecret || null,
@@ -476,13 +487,13 @@ export async function POST(req: NextRequest) {
         amountCents: prior.amountInCents,
         tier: prior.tier,
         isFree: prior.amountInCents === 0,
+        discountCode: priorOrder.discountCode,
         attemptId: prior.attemptId,
         draftId: prior.draftId,
         draftRevision: prior.draftRevision,
         quoteVersion: prior.quoteVersion,
         pricingVersion: prior.pricingVersion,
         snapshotHash: prior.snapshotHash,
-        reviewPayload: priorOrder.documentHtml,
         checkoutCapability,
       });
     }
@@ -592,6 +603,15 @@ export async function POST(req: NextRequest) {
       ...(finalAmountInCents === 0 ? { paymentMethod: 'PROMO_CODE' as const } : {}),
     };
 
+    const frozenSenderAddress = freezeMailingAddress(orderRecord.returnAddress);
+    const frozenRecipientAddress = freezeMailingAddress(orderRecord.recipientAddress);
+    const frozenReviewHash = computeFrozenReviewHash({
+      snapshotHash: attemptReservation.attempt.snapshotHash,
+      frozenSenderAddress, frozenRecipientAddress, attemptId, orderId, docketId,
+      draftId, draftRevision, quoteVersion, pricingVersion, tier: activeTier, amountCents: finalAmountInCents,
+    });
+    Object.assign(orderRecord, { frozenSenderAddress, frozenRecipientAddress, frozenReviewHash });
+
     // Commit snapshot before requesting payment credentials
     failureCode = 'ORDER_PERSISTENCE';
     const policyCommit = await createOrderUnderPolicy(orderRecord as any, notice.slug, policyNexus, {
@@ -614,7 +634,7 @@ export async function POST(req: NextRequest) {
     }, acquisitionClicks);
     if (!policyCommit.ok) {
       await setAttemptState(attemptId, 'cancelled');
-      return NextResponse.json({
+      return privateJson({
         error: policyCommit.decision.message,
         code: policyCommit.decision.code,
         details: { requiredFields: policyCommit.decision.requiredFields },
@@ -632,7 +652,7 @@ export async function POST(req: NextRequest) {
     if (finalAmountInCents === 0) {
       let attempt = await setAttemptState(attemptId, 'locked');
       await updateOrderAttemptState(orderId, attempt);
-      return NextResponse.json({
+      return privateJson({
         orderId,
         viewToken,
         clientSecret: null,
@@ -650,6 +670,7 @@ export async function POST(req: NextRequest) {
         pricingVersion,
         snapshotHash: attempt.snapshotHash,
         reviewPayload: frozenHtmlPayload,
+        frozenSenderAddress, frozenRecipientAddress, frozenReviewHash,
         checkoutCapability,
       });
     }
@@ -684,7 +705,7 @@ export async function POST(req: NextRequest) {
     });
     await updateOrderAttemptState(orderId, attempt);
 
-    return NextResponse.json({
+    return privateJson({
       orderId,
       viewToken,
       clientSecret: paymentIntent.clientSecret,
@@ -698,11 +719,12 @@ export async function POST(req: NextRequest) {
       pricingVersion,
       snapshotHash: attempt.snapshotHash,
       reviewPayload: frozenHtmlPayload,
+      frozenSenderAddress, frozenRecipientAddress, frozenReviewHash,
       checkoutCapability,
     });
   } catch (error: any) {
     console.error('[/api/docket/lock-and-intent Error]', error);
-    return NextResponse.json(
+    return privateJson(
       {
         code: failureCode,
         error:

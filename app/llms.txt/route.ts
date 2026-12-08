@@ -2,173 +2,58 @@ import { NextResponse } from 'next/server';
 import { getAllNotices, DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { getAllVerifiedRecipients } from '@/src/lib/docket/data/verified-recipients';
 import { getPublicTemplateAvailability } from '@/lib/template-policy-store';
-
+import { isPublicTemplateEligible } from '@/src/lib/docket/template-policy';
+import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
+import { publicOrigin } from '@/src/lib/docket/public-origin';
+import { AGENT_CONTRACT_VERSION, STAGE_EXAMPLE } from '@/src/lib/docket/agent-contract';
 export const dynamic = 'force-dynamic';
-
-function generateLlmsTxt(availabilityBySlug: Map<string, { requiresResidence: boolean; requiresProperty: boolean; available: boolean }>): string {
-  const notices = getAllNotices();
-  const recipients = getAllVerifiedRecipients();
-
-  const noticesListMarkdown = notices
-    .map((n, idx) => {
-      const fieldsList = (n.fields || [])
-        .map(
-          (f) =>
-            `    - \`${f.key}\` (${f.inputType}${f.maxLength ? `, max ${f.maxLength} chars` : ''}): "${f.label}" | DocuSign Tag: [${f.docusignTagLabel}]${f.helperText ? ` — ${f.helperText}` : ''}${f.options ? ` | Options: ${f.options.map((o) => `"${o.value}"`).join(', ')}` : ''}`
-        )
-        .join('\n');
-
-      return `### Document Template ${idx + 1}: ${n.title}
-- **Slug**: \`${n.slug}\`
-- **Category**: \`${n.category}\`
-- **Document Header**: "${n.documentHeaderTitle}"
-- **Recommended USPS Tier**: \`${n.recommendedTier}\` (${DOCKET_PRICING_TIERS[n.recommendedTier]?.formattedPrice || '$19.95'})
-- **Recipient Selection**: ${n.recipientMode.startsWith('manual') ? 'Enter recipient details manually and confirm the correct recipient and submission channel.' : 'A directory suggestion may be selected; confirm the correct recipient and any required submission channel.'}
-- **Description**: ${n.shortDescription}
-- **Current availability**: ${availabilityBySlug.get(n.slug)?.available ? 'enabled under current policy' : 'currently unavailable or policy check required'}
-- **Location inputs**: ${availabilityBySlug.get(n.slug)?.requiresResidence ? 'consumerResidenceState required by current geography rules' : 'no residence state currently required'}; ${availabilityBySlug.get(n.slug)?.requiresProperty ? 'propertyState required by current geography rules' : 'no property state currently required'}
-- **Fields**:
-${fieldsList || '    - (No specific dynamic fields)'}
-`;
-    })
-    .join('\n');
-
-  const recipientsTableRows = recipients
-    .map(
-      (r) =>
-        `| \`${r.id}\` | ${r.brandName} | \`${r.category}\` | ${r.formalRecipientLine} | ${r.city}, ${r.state} ${r.zip} | \`${r.recommendedTier}\` | ${r.requiredIdentifiersHint} |`
-    )
-    .join('\n');
-
-  return `# DocketStamp: Document Preparation and USPS Mailing Service
-
-> **Core Architectural Invariant**: "Agents stage, humans sign and pay."
-> AI agents (Claude, ChatGPT, cursor agents, local CLI tools) can stage partially or fully populated document requests using user-provided facts, without payment credentials.
-> The agent delivers a 1-Tap Review Link to the human user: \`https://docketstamp.com/notices/[slug]?stage=DS-STAGE-XXXXXX\`.
-> The human user reviews the rendered letter, adopts an electronic signature, and completes payment before a USPS mailing order is submitted. Provider and USPS events are reported separately when available.
-
----
-
-## 1. Template Scope and Limitations
-- **UPL Compliance**: DocketStamp is an automated self-help document preparation and USPS mailing utility, NOT a law firm, and does not provide legal representation or legal advice. Templates are standardized administrative instruments using facts supplied by the user.
-- **Strict Conflict-of-Interest Exclusion (NAICS 713940)**: DocketStamp excludes gyms, health clubs, fitness centers, and fitness membership billing disputes (NAICS 713940). Staged requests referencing gyms or fitness clubs will be rejected with HTTP 400 (\`CONFLICT_OF_INTEREST\`). A listed company or address does not confirm that a particular legal or contract-required channel is supported.
-- **Current template availability**: Check \`GET https://docketstamp.com/api/docket/availability\` before staging. Availability can change; server staging and checkout enforce the current policy. When requested, provide \`consumerResidenceState\` as the consumer's explicitly declared residence; for tenant notices, \`propertyState\` identifies the rental property. Neither state is inferred from postal addresses or IP.
-
----
-
-## 2. USPS Mailing Options & Pricing
-1. **Standard First-Class Mail (\`first_class\`)**: $12.95
-   - Document record and tracking information when provided.
-2. **USPS Certified Mail® (\`certified\`)**: $19.95
-   - USPS Certified Mail tracking number and USPS status records when available.
-3. **USPS Certified Mail® + Return Receipt (\`certified_return_receipt\`)**: $27.95
-   - Electronic Return Receipt request; a USPS record is shown if returned.
-
----
-
-## 3. 1-Tap Review URL & Pre-fill Syntax
-Agents can direct human users to interactive notice workspaces via two methods:
-
-### Method A: Staged Draft Review Link (Recommended)
-\`https://docketstamp.com/notices/{slug}?stage={stageId}\`
-Example: \`https://docketstamp.com/notices/product-complaint-refund-request?stage=DS-STAGE-84A19F\`
-
-### Method B: Direct URL Query Parameter Pre-fill
-\`https://docketstamp.com/notices/{slug}?recipientId={recipientId}&tier={tier}&field.{fieldKey}={value}\`
-Example: \`https://docketstamp.com/notices/product-complaint-refund-request?recipientId=leg_wth&tier=certified_return_receipt&field.productOrServiceName=Withings+Body+Smart+Scale\`
-
----
-
-## 4. Staged Draft REST API
-- **Stage Draft**: \`POST https://docketstamp.com/api/docket/stage\`
-  - Headers: \`Content-Type: application/json\`
-  - Body:
-\`\`\`json
-{
-  "noticeSlug": "product-complaint-refund-request",
-  "recipientId": "leg_wth",
-  "customRecipient": {
-    "name": "Withings Inc. — Legal Dept.",
-    "addressLine1": "225 Franklin Street, Floor 26",
-    "city": "Boston",
-    "state": "MA",
-    "zip": "02110"
-  },
-  "sender": {
-    "name": "Jane Doe",
-    "addressLine1": "123 Elm St",
-    "city": "Austin",
-    "state": "TX",
-    "zip": "78701"
-  },
-  "fieldValues": {
-    "productOrServiceName": "Withings Body Smart Scale",
-    "accountOrSerialIdentifier": "SN-98234-A",
-    "purchaseDate": "2025-04-12",
-    "disputeTriggerCategory": "Feature became unavailable or requires an additional payment",
-    "factualSummary": "The feature I used is no longer available without an additional monthly payment.",
-    "requestedResolutionAmount": "$99.95"
-  },
-  "recommendedTier": "certified_return_receipt"
-}
-\`\`\`
-  - Response (201 Created):
-\`\`\`json
-{
-  "stageId": "DS-STAGE-84A19F",
-  "noticeSlug": "product-complaint-refund-request",
-  "reviewUrl": "https://docketstamp.com/notices/product-complaint-refund-request?stage=DS-STAGE-84A19F",
-  "missingRequiredFields": ["senderFullName"],
-  "pricingTiers": { ... },
-  "expiresAt": "2026-10-23T..."
-}
-\`\`\`
-- **Retrieve Draft**: \`GET https://docketstamp.com/api/docket/stage/{stageId}\`
-  - Returns draft data, expires after 7 days (HTTP 404 once expired).
-
----
-
-## 5. Remote Model Context Protocol (MCP) Server
-- **Endpoint**: \`POST https://docketstamp.com/api/mcp\`
-- **Protocol**: JSON-RPC 2.0 Streamable HTTP MCP
-- **Tools**:
-  1. \`list_docket_notices\`: Lists all document templates, descriptions, and field schemas.
-  2. \`search_verified_recipients\`: Searches recipient address suggestions by brand name or category. A result does not establish the required legal or contractual submission channel.
-  3. \`stage_certified_notice\`: Validates inputs, creates staged draft, and returns review link.
-
----
-
-## 6. Compiled Letter Catalog (${notices.length} Templates; consult current availability before staging)
-
-${noticesListMarkdown}
-
----
-
-## 7. Recipient Address Suggestions (${recipients.length} Entries)
-
-| ID | Brand Name | Category | Recipient Name | Location | Recommended Tier | Identification Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-${recipientsTableRows}
-`;
-}
-
 export async function GET() {
-  let availabilityBySlug: Map<string, { requiresResidence: boolean; requiresProperty: boolean; available: boolean }>;
   try {
+    const origin = publicOrigin();
     const availability = await getPublicTemplateAvailability();
-    availabilityBySlug = new Map(availability.templates.map((entry) => [entry.slug, entry]));
-  } catch {
-    return new NextResponse('DocketStamp availability is temporarily unavailable; retry discovery before preparing a letter.\n', {
-      status: 503,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-    });
-  }
-  const body = generateLlmsTxt(availabilityBySlug);
-  return new NextResponse(body, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-store, max-age=0',
-    },
-  });
+    const eligible = new Set(availability.templates.filter(isPublicTemplateEligible).map(entry => entry.slug));
+    const notices = getAllNotices().filter(n => eligible.has(n.slug));
+    const text = `# DocketStamp: Document Preparation and USPS Mailing Service
+
+DocketStamp is an automated self-help document preparation and USPS postal dispatch utility, not a law firm, and does not provide legal representation or legal advice.
+Contract version: ${AGENT_CONTRACT_VERSION}. No account or API key is needed to prepare a draft.
+Agents can discover, fill, preview and stage drafts, then open the review link in the same browser or share it privately with the customer. Explicit signature adoption, affirmation, frozen-letter confirmation and payment remain required before mailing.
+A listed company or address does not confirm that a particular legal or contract-required channel is supported.
+Gyms, health clubs, studios and fitness membership billing (NAICS 713940) are excluded; consumer electronics and connected hardware OEMs are permitted.
+
+## Current prices and records
+${Object.values(DOCKET_PRICING_TIERS).map(t => `- ${t.name}: ${t.formattedPrice} (${t.priceCents} cents), machine value ${t.id}. ${t.description} ${t.features.join(' ')}`).join('\n')}
+These are draft base prices. The final quote and exact immutable letter are returned at lock; discounts can change the final cents. Do not treat a prepared draft as a mailing order or imply successful legal service.
+
+## Prepare and resume
+POST ${origin}/api/docket/stage with Content-Type: application/json. Preserve request names noticeSlug, sender, recipientId OR customRecipient, fieldValues and recommendedTier. The tier alias is accepted only if it agrees with recommendedTier. Supply explicit consumerResidenceState and tenant propertyState when required by current policy; never infer these from mailing addresses.
+Successful 201 response: stageId, noticeSlug, reviewUrl, expiresAt, previewText, complianceDisclosure, previewSummary, missingRequiredFields, invalidFields, recommendedTier, pricingTiers, totalCents, previewKind: "draft", renderContext. Missing values are labeled placeholders. Preview contains provisional stamp and unadopted signature status.
+GET ${origin}/api/docket/stage/{stageId} restores the draft for seven days; 404 means missing or expired. Open reviewUrl and resolve remaining fields and address decisions. Staging transfers no signature adoption, affirmation, payment credentials, lock authority or CASS evidence.
+Review URLs contain opaque bearer tokens that retrieve personal data. Keep links, addresses, draft text and tokens private; never place them in logs, marketing or public examples. Responses use no-store.
+Invalid JSON, fields, tier conflicts, incompatible recipients and fitness requests return 400; unavailable policy or geography returns 403; unknown template returns 404; storage or policy outage returns 503. Correct 400 inputs, recheck 403 availability, restart expired 404 drafts, and retry transient 503 failures. A failed save never returns a usable link. Repeated successful saves create separate drafts; none creates a mailing order.
+
+Synthetic partial-draft example (${AGENT_CONTRACT_VERSION}):
+\`\`\`json
+${JSON.stringify(STAGE_EXAMPLE, null, 2)}
+\`\`\`
+
+## Remote MCP
+POST ${origin}/api/mcp. Stateless, zero-auth JSON-RPC 2.0 Streamable HTTP. Supported versions: 2025-06-18 (preferred), 2025-03-26 (missing-header fallback), and existing 2024-11-05 JSON clients. No legacy SSE stream is offered.
+Send Accept: application/json, text/event-stream and Content-Type: application/json. Initialize with protocolVersion, capabilities and clientInfo; send the negotiated MCP-Protocol-Version on subsequent requests. Unknown version offers receive the supported preference. Unsupported subsequent protocol headers return 400. Accepted notifications receive empty HTTP 202. GET streaming returns 405. Public HTTPS origins and CORS OPTIONS are supported.
+Tools: list_docket_notices, search_verified_recipients, preview_docket_notice (same draft contract without storage), stage_certified_notice (durable save plus the preview contract). Tools cannot sign, pay or dispatch. Use machine option values verbatim; display labels are provided separately.
+
+## Public jobs and field contracts
+Consult ${origin}/api/docket/availability before preparation. This list omits paused, geographically restricted and review-expired jobs. Server staging and checkout always recheck current policy.
+${notices.map(n => `### ${n.title}
+Slug: ${n.slug}; category: ${n.category}; tier: ${n.recommendedTier}
+Canonical job: ${origin}${getSendJobByNoticeSlug(n.slug) ? `/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `/notices/${n.slug}`}
+Workspace: ${origin}/notices/${n.slug}
+${n.shortDescription}
+${n.fields.map(f => `- ${f.key}: ${f.label}; ${f.inputType}${f.maxLength ? `; max ${f.maxLength}` : ''}${f.options ? `; Options: ${f.options.map(o => JSON.stringify(o.value)).join(', ')}; Display labels: ${JSON.stringify(f.options)}` : ''}`).join('\n')}`).join('\n\n')}
+
+## Recipient address suggestions
+${getAllVerifiedRecipients().map(r => `- ${r.id}: ${r.brandName}; ${r.category}; ${r.formalRecipientLine}; ${r.addressLine1}; ${r.city}, ${r.state} ${r.zip}. ${r.requiredIdentifiersHint}`).join('\n')}
+`;
+    return new NextResponse(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  } catch { return new NextResponse('Availability is temporarily unavailable.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }); }
 }

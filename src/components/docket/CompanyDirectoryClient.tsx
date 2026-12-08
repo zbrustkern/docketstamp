@@ -1,7 +1,9 @@
 'use client';
+import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
 
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
+import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
 import {
   Search,
   Building2,
@@ -21,10 +23,12 @@ import {
   HARDWARE_OEM_PURPOSE_OPTIONS,
   FITNESS_BLOCKER_NOTICE,
 } from '@/lib/docket/chooser-routing';
-import { isFitnessEntity, STATUTORY_COMPLIANCE_DISCLOSURE } from '@/lib/docket/guardrails';
+import { isFitnessEntity, STATUTORY_COMPLIANCE_DISCLOSURE, UPL_COMPLIANCE_FOOTER_TEXT } from '@/lib/docket/guardrails';
 import { VerifiedRecipientEntry } from '@/lib/docket/types';
 
-export function CompanyDirectoryClient() {
+export function CompanyDirectoryClient({ initialAvailability }: { initialAvailability?: PublicAvailabilityResponse | null }) {
+  const availability = useTemplateAvailability(initialAvailability);
+  const availableSlugs = useMemo(() => new Set(availability.loading || availability.error ? [] : getPubliclyEligibleSlugs(availability.data)), [availability.data, availability.loading, availability.error]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] =
     useState<CompanyDirectoryCategoryId>('all');
@@ -40,7 +44,7 @@ export function CompanyDirectoryClient() {
   const filteredRecipients = useMemo(() => {
     if (isFitnessBlocked) return [];
 
-    let list = VERIFIED_RECIPIENTS;
+    let list = VERIFIED_RECIPIENTS.filter(recipient => resolveRecipientCompatibility(recipient).compatibleSlugs.some(slug => availableSlugs.has(slug)));
 
     // Filter by category
     if (selectedCategory !== 'all') {
@@ -62,7 +66,7 @@ export function CompanyDirectoryClient() {
     }
 
     return list;
-  }, [searchQuery, selectedCategory, isFitnessBlocked]);
+  }, [searchQuery, selectedCategory, isFitnessBlocked, availableSlugs]);
 
   const handleReset = () => {
     setSearchQuery('');
@@ -105,6 +109,7 @@ export function CompanyDirectoryClient() {
           </p>
         </div>
 
+        {availability.error && <div role="alert" className="mt-5 rounded border border-amber-700 p-4">{availability.error}<button onClick={availability.refresh} className="ml-3 underline">Try again</button></div>}
         {/* Search & Filter Controls */}
         <div className="mt-8 space-y-4">
           {/* Search Bar */}
@@ -272,7 +277,7 @@ export function CompanyDirectoryClient() {
                           Choose a letter for {recipient.brandName}:
                         </div>
                         <div className="space-y-1.5">
-                          {HARDWARE_OEM_PURPOSE_OPTIONS.map((purpose) => {
+                          {HARDWARE_OEM_PURPOSE_OPTIONS.filter(purpose => availableSlugs.has(purpose.slug)).map((purpose) => {
                             const url = buildChooserWorkspaceUrl(
                               purpose.slug,
                               recipient.id
@@ -280,7 +285,7 @@ export function CompanyDirectoryClient() {
                             return (
                               <Link
                                 key={purpose.slug}
-                                href={url}
+                                href={`${url}&tier=${recipient.recommendedTier}`}
                                 className="w-full inline-flex items-center justify-between text-xs font-medium text-slate-200 bg-slate-950/70 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/60 px-3 py-2 rounded-lg transition group"
                               >
                                 <span>{purpose.label}</span>
@@ -304,7 +309,7 @@ export function CompanyDirectoryClient() {
                           href={buildChooserWorkspaceUrl(
                             compat.suggestedSlug || 'service-cancellation-request',
                             recipient.id
-                          )}
+                          ) + `&tier=${recipient.recommendedTier}`}
                           className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm"
                         >
                           <span>Prepare letter</span>
@@ -326,6 +331,7 @@ export function CompanyDirectoryClient() {
           <p className="text-xs text-slate-400 max-w-4xl mx-auto leading-relaxed">
             {STATUTORY_COMPLIANCE_DISCLOSURE}
           </p>
+          <p className="text-[10px] text-slate-500">{UPL_COMPLIANCE_FOOTER_TEXT('DIRECTORY')}</p>
           <div className="flex items-center justify-center gap-4 text-xs text-slate-400">
             <Link href="/" className="hover:text-slate-200 transition">
               Home

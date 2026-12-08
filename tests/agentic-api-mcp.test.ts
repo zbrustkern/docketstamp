@@ -157,7 +157,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
     const data = await res.json();
     assert.equal(data.jsonrpc, '2.0');
     assert.equal(data.id, 1);
-    assert.equal(data.result.protocolVersion, '2024-11-05');
+    assert.equal(data.result.protocolVersion, '2025-06-18');
     assert.equal(data.result.serverInfo.name, 'docketstamp-mcp');
     assert.ok(data.result.capabilities.tools);
   });
@@ -180,7 +180,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
     assert.deepEqual(data.result, {});
   });
 
-  it('handles MCP tools/list method and returns 3 tools', async () => {
+  it('handles MCP tools/list method and returns 4 tools', async () => {
     const req = new NextRequest('http://localhost:3000/api/mcp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -195,7 +195,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.id, 3);
-    assert.equal(data.result.tools.length, 3);
+    assert.equal(data.result.tools.length, 4);
 
     const toolNames = data.result.tools.map((t: any) => t.name);
     assert.ok(toolNames.includes('list_docket_notices'));
@@ -335,7 +335,7 @@ describe('Task 3: Discovery Manifests (/llms.txt and /.well-known/openapi.json)'
 
     const text = await res.text();
     assert.ok(text.includes('DocketStamp: Document Preparation and USPS Mailing Service'));
-    assert.ok(text.includes('Agents stage, humans sign and pay'));
+    assert.ok(text.includes('open the review link in the same browser'));
     assert.ok(text.includes('NAICS 713940'));
     assert.ok(text.includes('POST https://docketstamp.com/api/docket/stage'));
     assert.ok(text.includes('POST https://docketstamp.com/api/mcp'));

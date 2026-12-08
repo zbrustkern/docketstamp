@@ -124,48 +124,32 @@ export const getDocumentTemplatesByCategory = getNoticesByCategory;
 /**
  * USPS mailing service options and pricing.
  */
+export function formatDocketPrice(priceCents: number): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceCents / 100);
+}
+const tier = (value: Omit<PricingTierMetadata, 'formattedPrice'>): PricingTierMetadata => ({
+  ...value, formattedPrice: formatDocketPrice(value.priceCents),
+});
 export const DOCKET_PRICING_TIERS: Record<MailTierId, PricingTierMetadata> = {
-  first_class: {
-    id: 'first_class',
-    name: 'Standard First-Class Mail',
-    priceCents: 1295,
-    formattedPrice: '$12.95',
-    lobExtraService: undefined,
-    description: 'Direct induction into the USPS First-Class postal stream with full DocketStamp certification record and PDF proof archive.',
-    features: [
-      'Official DocketStamp certification record',
-      'CASS-certified USPS address standardization',
-      'Full PDF proof archive and dispatch certificate',
-      'USPS First-Class physical induction',
-    ],
-  },
-  certified: {
-    id: 'certified',
-    name: 'USPS Certified Mail®',
-    priceCents: 1995,
-    formattedPrice: '$19.95',
-    lobExtraService: 'certified',
-    description: 'Official USPS Certified Mail® with unique tracking number, barcode chain-of-custody, and postmark verification.',
-    features: [
-      'Everything in First-Class Mail',
-      'USPS Certified Mail® barcode and unique tracking number',
-      'Official USPS proof of mailing and postmark verification',
-      'Live transit tracking and delivery confirmation scans',
-      'Permanent physical dispatch audit record',
-    ],
-  },
-  certified_return_receipt: {
-    id: 'certified_return_receipt',
-    name: 'USPS Certified Mail® + Return Receipt',
-    priceCents: 2795,
-    formattedPrice: '$27.95',
-    lobExtraService: 'certified_return_receipt',
-    description: 'Maximum legal leverage: USPS Certified Mail® with Electronic Return Receipt (ERR) signature delivery verification.',
-    features: [
-      'Everything in USPS Certified Mail®',
-      'USPS Electronic Return Receipt (ERR) signature delivery verification',
-      'Legally recognized proof of recipient delivery and signature record',
-      'Automated permanent return receipt PDF archival',
-    ],
-  },
+  first_class: tier({
+    id: 'first_class', name: 'USPS First-Class Mail', priceCents: 1295,
+    description: 'Preparation, printing and USPS First-Class postage for your one-page letter.',
+    features: ['One-page letter preparation and printing', 'USPS First-Class postage', 'Order and processing status'],
+    records: ['Order details and provider processing events when available'],
+    limitations: ['No Certified Mail tracking or Return Receipt request.', 'Delivery dates and a recipient response are not guaranteed.'],
+  }),
+  certified: tier({
+    id: 'certified', name: 'USPS Certified Mail®', priceCents: 1995, lobExtraService: 'certified',
+    description: 'Preparation, printing and USPS Certified Mail with a tracking number when supplied by the provider.',
+    features: ['One-page letter preparation and printing', 'USPS Certified Mail postage', 'Tracking and postal events when supplied'],
+    records: ['Tracking number and mailing, delivery or attempted-delivery events when supplied on your order page'],
+    limitations: ['No electronic Return Receipt request.', 'Tracking does not guarantee delivery, a signature or a response.'],
+  }),
+  certified_return_receipt: tier({
+    id: 'certified_return_receipt', name: 'Certified Mail® + electronic Return Receipt request', priceCents: 2795, lobExtraService: 'certified_return_receipt',
+    description: 'Certified Mail with an electronic Return Receipt request. A receipt or signature is not guaranteed.',
+    features: ['One-page letter preparation and printing', 'USPS Certified Mail postage and available tracking', 'Electronic Return Receipt requested'],
+    records: ['Certified Mail records when supplied', 'Return Receipt information or link on the order page if the provider supplies it'],
+    limitations: ['If no receipt is supplied, the order shows only available postal records.', 'No guaranteed recipient signature, delivery, response or legal outcome.'],
+  }),
 };

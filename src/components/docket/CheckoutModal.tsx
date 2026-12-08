@@ -1,4 +1,5 @@
 'use client';
+import { isValidFrozenReview, frozenReviewText, frozenBodyText, frozenAddressText, type FrozenReview, type FrozenReviewAddress } from '@/lib/docket/frozen-review';
 import { captureCurrentAcquisition } from '@/lib/acquisition-client';
 
 /**
@@ -67,7 +68,18 @@ import {
   type ActiveCheckoutAttemptRecovery,
 } from '@/lib/docket/checkout-recovery';
 
+export interface LockedPreview {
+  previewText: string;
+  tier: MailTierId;
+  totalCents: number;
+  snapshotHash: string;
+  attemptId: string;
+}
+
 export interface CheckoutModalProps {
+  receiptEmail?: string;
+  onReceiptEmailChange?: (email: string) => void;
+  onLockedPreviewChange?: (preview: LockedPreview | null) => void;
   isOpen: boolean;
   onClose: () => void;
   onAvailabilityRefresh?: () => void;
@@ -92,7 +104,7 @@ export interface CheckoutModalProps {
 
 export interface LockedAttempt {
   orderId: string;
-  clientSecret: string;
+  clientSecret: string | null;
   viewToken: string;
   docketId: string;
   amountCents: number;
@@ -105,6 +117,10 @@ export interface LockedAttempt {
   quoteVersion?: string;
   pricingVersion?: string;
   snapshotHash?: string;
+  frozenSenderAddress?: FrozenReviewAddress;
+  frozenRecipientAddress?: FrozenReviewAddress;
+  frozenReviewHash?: string;
+  discountCode?: string;
 }
 
 // Initialize Stripe publishable key lazily if available
@@ -137,7 +153,10 @@ function getCheckoutCapability(draftId: string): string {
   return getOrCreateCheckoutCapability(getCheckoutSessionStorage(), draftId);
 }
 
-function FrozenDocumentReview({ html, docketId }: { html: string; docketId: string }) {
+function FrozenDocumentReview({ review }: { review: FrozenReview }) {
+  const html = review.reviewPayload;
+  const docketId = review.docketId;
+  const [readingView, setReadingView] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
@@ -158,7 +177,7 @@ function FrozenDocumentReview({ html, docketId }: { html: string; docketId: stri
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
+  }, [readingView]);
 
   useEffect(() => {
     const updateExpandedState = () => setIsExpanded(document.fullscreenElement === containerRef.current);
@@ -179,13 +198,22 @@ function FrozenDocumentReview({ html, docketId }: { html: string; docketId: stri
 
   return (
     <div ref={containerRef} className="space-y-2 rounded bg-slate-950 p-2 fullscreen:bg-slate-950 fullscreen:p-5">
-      <div className="flex justify-end">
+      <div className="grid gap-3 rounded bg-white p-3 text-sm text-slate-900 sm:grid-cols-2">
+        <div><h3 className="font-bold">From</h3><p className="whitespace-pre-wrap break-words">{frozenAddressText(review.frozenSenderAddress)}</p></div>
+        <div><h3 className="font-bold">To</h3><p className="whitespace-pre-wrap break-words">{frozenAddressText(review.frozenRecipientAddress)}</p></div>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={() => setReadingView(!readingView)} aria-pressed={readingView}
+          className="rounded border border-slate-600 px-3 py-2 text-sm text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400">
+          {readingView ? 'Show print layout' : 'Show selectable reading view'}
+        </button>
         <button type="button" onClick={() => void toggleExpandedReview()} aria-pressed={isExpanded}
           className="rounded border border-slate-600 px-2.5 py-1.5 text-xs text-slate-100 hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400">
           {isExpanded ? 'Close full-size review' : 'Open larger review'}
         </button>
       </div>
-      <div ref={viewportRef} className="relative mx-auto w-full overflow-hidden rounded border border-slate-600 bg-white"
+      {readingView && <div aria-label="Frozen letter reading view" className="select-text whitespace-pre-wrap break-words rounded bg-white p-4 text-base leading-relaxed text-slate-900">{frozenBodyText(html)}</div>}
+      <div hidden={readingView} ref={viewportRef} className="relative mx-auto w-full overflow-hidden rounded border border-slate-600 bg-white"
         style={{ maxWidth: `${pageWidth}px`, height: `${pageHeight * scale}px` }}>
         <iframe title={`Exact frozen letter snapshot for docket ${docketId}`} sandbox="" srcDoc={html}
           referrerPolicy="no-referrer" className="absolute left-0 top-0 border-0 bg-white"
@@ -216,19 +244,26 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onUpdateAddressEvidence,
   onApplyFieldValues,
   onFocusField,
+  receiptEmail,
+  onReceiptEmailChange,
+  onLockedPreviewChange,
 }) => {
   const { user } = useAuth();
-  const [email, setEmail] = useState('');
+  const [localEmail, setLocalEmail] = useState('');
+  const email = receiptEmail ?? localEmail;
+  const setEmail = (value: string) => { setLocalEmail(value); onReceiptEmailChange?.(value); };
   const [step, setStep] = useState<'delivery' | 'review' | 'payment' | 'confirmation'>('delivery');
   const [isSuperseding, setIsSuperseding] = useState(false);
   const [supersededAttemptIds] = useState(() => new Set<string>());
   const [activeAttemptRecovery, setActiveAttemptRecovery] = useState<ActiveCheckoutAttemptRecovery | null>(() =>
     loadActiveCheckoutAttempt(getCheckoutSessionStorage(), draftId));
-  const [snapshotConfirmed, setSnapshotConfirmed] = useState(false);
+  const [confirmedReviewHash, setConfirmedReviewHash] = useState<string | null>(null);
+  const setSnapshotConfirmed = (confirmed: boolean) => setConfirmedReviewHash(confirmed ? lockedAttempt?.frozenReviewHash || null : null);
   const [isLoading, setIsLoading] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lockedAttempt, setLockedAttempt] = useState<LockedAttempt | null>(null);
+  const snapshotConfirmed = Boolean(lockedAttempt && isValidFrozenReview(lockedAttempt) && confirmedReviewHash === lockedAttempt.frozenReviewHash);
   const [isVerifyingAddresses, setIsVerifyingAddresses] = useState(false);
   const [addressReviewSuggestion, setAddressReviewSuggestion] = useState<{
     role: 'sender' | 'recipient';
@@ -255,6 +290,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   // Focus return tracking
   const previousActiveElementRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   // Track docket IDs that have already been locked to ensure fresh attempts generate a fresh ID
   const lockedDocketIdsRef = useRef<Set<string>>(new Set());
   const resolvedAddressRolesRef = useRef<Set<'sender' | 'recipient'>>(new Set());
@@ -267,7 +303,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (!isOpen) return;
     if (workflowStep === 'delivery') setStep('delivery');
     if (workflowStep === 'payment' && lockedAttempt && snapshotConfirmed) setStep('payment');
-    if (workflowStep === 'review' && lockedAttempt?.reviewPayload) setStep('review');
+    if (workflowStep === 'review' && lockedAttempt) setStep('review');
   }, [workflowStep, isOpen, lockedAttempt, snapshotConfirmed]);
 
   // Funnel Event: checkout_view when CheckoutModal opens
@@ -304,6 +340,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const currentFingerprint = useMemo(() => {
     return computeFingerprint(selectedTier, email, userValues, isSignatureAdopted, isAffirmed);
   }, [selectedTier, email, userValues, isSignatureAdopted, isAffirmed]);
+  useEffect(() => {
+    onLockedPreviewChange?.(lockedAttempt && lockedAttempt.fingerprint === currentFingerprint && isValidFrozenReview(lockedAttempt)
+      ? { previewText: frozenReviewText(lockedAttempt), tier: lockedAttempt.tier, totalCents: lockedAttempt.amountCents, snapshotHash: lockedAttempt.snapshotHash, attemptId: lockedAttempt.attemptId }
+      : null);
+  }, [lockedAttempt, currentFingerprint, onLockedPreviewChange]);
   const [currentRequestIdentityDigest, setCurrentRequestIdentityDigest] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -389,7 +430,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // Handle open / close lifecycle, focus return, and Escape key
   useEffect(() => {
     if (isOpen) {
-      previousActiveElementRef.current = document.activeElement as HTMLElement | null;
+
       setErrorMessage(null);
       for (const role of ['sender', 'recipient'] as const) {
         if (addressVerificationEvidence?.[role]) {
@@ -412,10 +453,23 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   }, [isOpen, currentFingerprint, lockedAttempt, addressVerificationEvidence]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    previousActiveElementRef.current = document.activeElement as HTMLElement | null;
+    const timer = window.setTimeout(() => dialogRef.current?.querySelector<HTMLElement>('h2')?.focus(), 0);
+    return () => { window.clearTimeout(timer); previousActiveElementRef.current?.focus(); };
+  }, [isOpen]);
+
   // Keyboard Escape listener
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') {
+        const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], iframe, [tabindex="0"]') || []).filter((element) => element.getClientRects().length > 0);
+        const first = focusable[0]; const last = focusable[focusable.length - 1];
+        if (first && last && e.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement as HTMLElement))) { e.preventDefault(); last.focus(); }
+        else if (first && last && !e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
       if (e.key === 'Escape' && !isProcessingPayment && !isLoading) {
         onClose();
       }
@@ -675,6 +729,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return;
       }
 
+      if (data.draftId !== draftId || data.draftRevision !== originatingRevision || data.tier !== selectedTier ||
+          data.docketId !== attemptDocketId || typeof data.attemptId !== 'string' || !data.attemptId ||
+          typeof data.orderId !== 'string' || !data.orderId || !Number.isSafeInteger(data.amountCents) || data.amountCents < 0) {
+        throw new Error('Checkout review identity mismatch');
+      }
+
       // Record this docket ID as locked
       lockedDocketIdsRef.current.add(data.docketId || attemptDocketId);
       const activeRecovery = {
@@ -707,12 +767,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const freshAttempt: LockedAttempt = {
         orderId: data.orderId,
         clientSecret: data.clientSecret,
+        discountCode: data.discountCode,
         viewToken: data.viewToken,
         docketId: data.docketId,
         amountCents: data.amountCents,
         tier: data.tier,
         fingerprint: originatingFingerprint,
         attemptId: data.attemptId, draftId: data.draftId || draftId, draftRevision: data.draftRevision ?? originatingRevision,
+        frozenSenderAddress: data.frozenSenderAddress, frozenRecipientAddress: data.frozenRecipientAddress, frozenReviewHash: data.frozenReviewHash,
         reviewPayload: data.reviewPayload, quoteVersion: data.quoteVersion, pricingVersion: data.pricingVersion, snapshotHash: data.snapshotHash,
       };
 
@@ -728,8 +790,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       setLockedAttempt(freshAttempt);
       setSnapshotConfirmed(false);
-      setStep(freshAttempt.reviewPayload ? 'review' : 'payment');
-      onWorkflowStepChange?.(freshAttempt.reviewPayload ? 'review' : 'payment');
+      setStep('review');
+      onWorkflowStepChange?.('review');
     } catch (err: any) {
       console.error('[Checkout Error]', err);
       setErrorMessage(checkoutErrorMessage(publicErrorCode, 'CHECKOUT_UNAVAILABLE'));
@@ -748,6 +810,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       setErrorMessage('Please enter a valid email address for order information.');
+      document.getElementById('checkout-email')?.focus();
       return;
     }
 
@@ -762,8 +825,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         draftRevision,
         logicalKey: `intent-initialized:${lockedAttempt.orderId}`,
       });
-      setStep(lockedAttempt.reviewPayload ? 'review' : 'payment');
-      onWorkflowStepChange?.(lockedAttempt.reviewPayload ? 'review' : 'payment');
+      setStep('review');
+      onWorkflowStepChange?.('review');
       return;
     }
 
@@ -935,8 +998,32 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     );
   };
 
+  const recoverFrozenReview = async () => {
+    if (!lockedAttempt?.attemptId || isLoading) return;
+    const original = lockedAttempt;
+    setIsLoading(true);
+    setSnapshotConfirmed(false);
+    setErrorMessage(null);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (user) { try { headers.Authorization = `Bearer ${await user.getIdToken()}`; } catch { /* Guest capability remains scoped. */ } }
+      const response = await fetch(`/api/docket/attempts/${encodeURIComponent(original.attemptId!)}/review`, {
+        method: 'POST', headers, body: JSON.stringify({ checkoutCapability: getCheckoutCapability(draftId), draftId, draftRevision }),
+      });
+      const review = await response.json();
+      if (!response.ok || !isValidFrozenReview(review) || review.attemptId !== original.attemptId ||
+          review.orderId !== original.orderId || review.draftId !== draftId || review.draftRevision !== draftRevision ||
+          review.tier !== original.tier || review.amountCents !== original.amountCents ||
+          review.snapshotHash !== original.snapshotHash || review.quoteVersion !== original.quoteVersion ||
+          original.fingerprint !== currentFingerprintRef.current || draftRevision !== draftRevisionRef.current) throw new Error('Review mismatch');
+      setLockedAttempt({ ...original, ...review });
+    } catch {
+      setErrorMessage('The saved letter could not be verified. Retry this same review. Payment remains unavailable.');
+    } finally { setIsLoading(false); }
+  };
+
   const handleConfirmSnapshot = () => {
-    if (!lockedAttempt?.reviewPayload || lockedAttempt.fingerprint !== currentFingerprint || isSuperseding) return;
+    if (!isValidFrozenReview(lockedAttempt) || lockedAttempt.fingerprint !== currentFingerprint || lockedAttempt.draftRevision !== draftRevision || isSuperseding) return;
     setSnapshotConfirmed(true);
     setStep('payment');
     onWorkflowStepChange?.('payment');
@@ -952,10 +1039,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="checkout-modal-title"
-      aria-describedby="checkout-modal-desc"
+      aria-labelledby={step === 'review' ? 'frozen-review-title' : 'checkout-modal-title'}
+      aria-describedby={step === 'review' ? 'frozen-review-desc' : 'checkout-modal-desc'}
     >
       <div className="bg-slate-900 border border-slate-800 text-white rounded-xl max-w-lg w-full p-4 sm:p-5 shadow-2xl relative my-auto">
         {/* Close Button */}
@@ -977,7 +1065,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="text-[10px] font-mono text-sky-400 font-bold uppercase tracking-wider mb-0.5">
                 ORDER REFERENCE: {lockedAttempt?.docketId || doc.docketId}
               </div>
-              <h2 id="checkout-modal-title" className="text-lg sm:text-xl font-bold text-white tracking-tight">
+              <h2 tabIndex={-1} id="checkout-modal-title" className="text-lg sm:text-xl font-bold text-white tracking-tight">
                 Choose a USPS mailing service
               </h2>
               <p id="checkout-modal-desc" className="text-xs text-slate-400 mt-0.5 leading-snug">
@@ -998,16 +1086,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 return (
                   <div
                     key={tierId}
-                    role="radio"
-                    aria-checked={isSelected}
-                    tabIndex={isSelected ? 0 : -1}
-                    onClick={() => onSelectTier(tierId)}
-                    onKeyDown={(e) => {
-                      if (e.key === ' ' || e.key === 'Enter') {
-                        e.preventDefault();
-                        onSelectTier(tierId);
-                      }
-                    }}
                     className={`p-2.5 sm:p-3 rounded-lg border cursor-pointer transition relative focus:outline-none focus:ring-2 focus:ring-sky-500 ${
                       isSelected
                         ? 'bg-slate-800/90 border-sky-500 ring-2 ring-sky-500/30'
@@ -1020,6 +1098,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           type="radio"
                           id={`tier-radio-${tierId}`}
                           name="delivery-tier"
+                          value={tierId}
                           checked={isSelected}
                           onChange={() => onSelectTier(tierId)}
                           className="text-sky-600 focus:ring-sky-500 h-4 w-4"
@@ -1037,11 +1116,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </div>
 
                     <p className="text-xs text-slate-400 pl-6 leading-snug">
-                      {tierId === 'first_class'
-                        ? 'USPS First-Class Mail; tracking information may be limited.'
-                        : tierId === 'certified'
-                        ? 'USPS Certified Mail; tracking and postal records appear when available.'
-                        : 'USPS Certified Mail with an Electronic Return Receipt request; any returned record appears when available.'}
+                      {meta.description}
                     </p>
                   </div>
                 );
@@ -1058,6 +1133,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </label>
               <input
                 id="checkout-email"
+                name="receiptEmail"
+                autoComplete="email"
                 aria-invalid={errorMessage ? (!email.trim() || !email.includes('@') || !email.includes('.')) : undefined}
                 aria-describedby={errorMessage ? "checkout-delivery-error" : undefined}
                 type="email"
@@ -1251,7 +1328,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <span>Preparing payment...</span>
                   </>
                 ) : (
-                  <span>Continue to payment — {currentTierMeta.formattedPrice}</span>
+                  <span>Lock and review letter — {currentTierMeta.formattedPrice}</span>
                 )}
               </button>
             </div>
@@ -1261,20 +1338,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         {step === 'review' && lockedAttempt && (
           <section className="space-y-3" aria-labelledby="frozen-review-title">
             <div><p className="text-[10px] font-mono text-sky-400">FROZEN ORDER REVIEW · {lockedAttempt.docketId}</p>
-              <h2 id="frozen-review-title" className="text-lg font-bold">Review the exact letter that will be mailed</h2>
-              <p className="text-xs text-slate-300">This is the immutable document saved before payment. Payment stays unavailable until you confirm this snapshot.</p></div>
-            {lockedAttempt.reviewPayload ? <FrozenDocumentReview html={lockedAttempt.reviewPayload} docketId={lockedAttempt.docketId} /> : <p role="alert" className="text-sm text-amber-200">The server did not return the frozen document for review. Return to delivery and retry.</p>}
+              <h2 tabIndex={-1} id="frozen-review-title" className="text-lg font-bold">Review the exact letter that will be mailed</h2>
+              <p id="frozen-review-desc" className="text-xs text-slate-300">This is the immutable document saved before payment. Payment stays unavailable until you confirm this snapshot.</p></div>
+            <p className="text-sm font-semibold">{DOCKET_PRICING_TIERS[lockedAttempt.tier]?.name} · Total ${(lockedAttempt.amountCents / 100).toFixed(2)}</p>
+            {isValidFrozenReview(lockedAttempt) ? <FrozenDocumentReview review={lockedAttempt} /> : <div role="alert" className="space-y-2 text-sm text-amber-200">
+              <p>The saved letter or its mailing details could not be verified. Payment remains unavailable.</p>
+              <button type="button" onClick={() => void recoverFrozenReview()} disabled={isLoading} className="rounded border border-amber-400 px-3 py-2 disabled:opacity-50">{isLoading ? 'Recovering saved review…' : 'Retry this saved review'}</button>
+            </div>}
+            {errorMessage && <p role="alert" className="text-sm text-amber-200">{errorMessage}</p>}
             <div className="rounded border border-slate-700 bg-slate-800 p-3 text-xs text-slate-200">{UPL_COMPLIANCE_DISCLOSURE}<p className="mt-2">{UPL_COMPLIANCE_FOOTER_TEXT(lockedAttempt.docketId)}</p></div>
             <div className="flex justify-between gap-3"><button type="button" onClick={() => { setStep('delivery'); onWorkflowStepChange?.('delivery'); }} className="rounded border border-slate-600 px-3 py-2 text-sm">Back to delivery</button>
-              <button type="button" onClick={handleConfirmSnapshot} disabled={!lockedAttempt.reviewPayload || isSuperseding} className="rounded bg-sky-700 px-4 py-2 text-sm font-bold disabled:opacity-50">I reviewed this exact letter · Continue to payment</button></div>
+              <button type="button" onClick={handleConfirmSnapshot} disabled={!isValidFrozenReview(lockedAttempt) || isSuperseding || isLoading} className="rounded bg-sky-700 px-4 py-2 text-sm font-bold disabled:opacity-50">I reviewed this exact letter · Continue to payment</button></div>
           </section>
         )}
 
         {/* STEP 2: Payment Confirmation & Submission */}
-        {step === 'payment' && lockedAttempt && snapshotConfirmed && (
+        {step === 'payment' && lockedAttempt && snapshotConfirmed && lockedAttempt.fingerprint === currentFingerprint && lockedAttempt.draftRevision === draftRevision && (
           <PaymentStepForm
             lockedAttempt={lockedAttempt}
-            currentTierMeta={currentTierMeta}
+            currentTierMeta={DOCKET_PRICING_TIERS[lockedAttempt.tier]}
             email={email}
             displayTitle={displayTitle}
             recipientSummary={recipientSummary}
@@ -1302,7 +1384,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="flex items-center gap-2 text-emerald-400 font-mono text-xs font-bold uppercase tracking-wider mb-1">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Payment Confirmed
               </div>
-              <h2 id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
+              <h2 tabIndex={-1} id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
                 Order recorded
               </h2>
               <p id="checkout-modal-desc" className="text-xs text-slate-400 mt-1 leading-relaxed">
@@ -1317,7 +1399,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div>
                   <div className="text-xs font-bold text-emerald-300 font-mono">
-                    1. Payment Received ({currentTierMeta.formattedPrice})
+                    1. Payment Received (${(lockedAttempt.amountCents / 100).toFixed(2)})
                   </div>
                   <div className="text-[11px] text-slate-400 leading-relaxed mt-0.5">
                     The locked document includes a SHA-256 integrity digest and a dated record of typed-name adoption. This records the prepared content; it does not assess legal validity. Post-payment rendering uses the saved snapshot.
@@ -1444,9 +1526,35 @@ const PaymentStepForm: React.FC<PaymentStepFormProps> = (props) => {
     );
   }
 
-  // Fallback test/mock payment form when live Stripe is not loaded
-  return <FallbackSimulatedPaymentForm {...props} />;
+  if (lockedAttempt.amountCents === 0 && lockedAttempt.discountCode) return <FreeOrderForm {...props} />;
+  if (lockedAttempt.clientSecret?.startsWith('pi_sim_')) return <FallbackSimulatedPaymentForm {...props} />;
+  return <div role="alert" className="space-y-3"><h2 id="checkout-modal-title">Payment is unavailable</h2><p id="checkout-modal-desc">The secure payment form could not be loaded. Your saved letter is unchanged.</p><button type="button" onClick={onBackToDelivery} className="rounded border p-3">Back to saved checkout</button></div>;
 };
+
+function FreeOrderForm({ lockedAttempt, onPaymentSuccess, onBackToDelivery, isProcessingPayment, setIsProcessingPayment, errorMessage, setErrorMessage }: PaymentStepFormProps) {
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isProcessingPayment) return;
+    setIsProcessingPayment(true);
+    setErrorMessage(null);
+    try {
+      const response = await fetch('/api/checkout/complete-free-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: lockedAttempt.orderId, discountCode: lockedAttempt.discountCode }) });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) throw new Error('Free order unavailable');
+      onPaymentSuccess();
+    } catch { setErrorMessage('The order could not be submitted. Retry this saved order.'); }
+    finally { setIsProcessingPayment(false); }
+  };
+  return <form onSubmit={submit} className="space-y-3">
+    <h2 id="checkout-modal-title" className="text-lg font-bold">Confirm your $0.00 order</h2>
+    <p id="checkout-modal-desc">Your promotion covers the total. Submit this exact saved letter for mailing.</p>
+    <p>{DOCKET_PRICING_TIERS[lockedAttempt.tier].name}</p>
+    <p className="text-xs">{UPL_COMPLIANCE_FOOTER_TEXT(lockedAttempt.docketId)}</p>
+    {errorMessage && <p role="alert">{errorMessage}</p>}
+    <button type="button" onClick={onBackToDelivery} disabled={isProcessingPayment} className="rounded border px-3 py-2">Back</button>
+    <button type="submit" disabled={isProcessingPayment} className="rounded bg-sky-700 px-3 py-2">{isProcessingPayment ? 'Submitting…' : 'Submit $0.00 order for mailing'}</button>
+  </form>;
+}
 
 // Live Stripe Elements Payment Form
 const InnerStripePaymentForm: React.FC<PaymentStepFormProps> = ({
@@ -1557,7 +1665,7 @@ const InnerStripePaymentForm: React.FC<PaymentStepFormProps> = ({
         <div className="text-[11px] font-mono text-sky-400 font-bold uppercase tracking-wider mb-1">
           CONFIRM ORDER • DOCKET: {lockedAttempt.docketId}
         </div>
-        <h2 id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
+        <h2 tabIndex={-1} id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
           Enter payment details
         </h2>
         <p id="checkout-modal-desc" className="text-xs text-slate-400 mt-1">
@@ -1582,7 +1690,7 @@ const InnerStripePaymentForm: React.FC<PaymentStepFormProps> = ({
         <div className="border-t border-slate-800/80 pt-1.5 flex justify-between items-center text-sm">
           <span className="font-bold text-white">Amount Due:</span>
           <span className="font-mono font-bold text-sky-400 text-base">
-            {currentTierMeta.formattedPrice}
+            ${(lockedAttempt.amountCents / 100).toFixed(2)}
           </span>
         </div>
       </div>
@@ -1596,7 +1704,7 @@ const InnerStripePaymentForm: React.FC<PaymentStepFormProps> = ({
           </div>
         )}
         <PaymentElement
-          options={{ layout: 'tabs' }}
+          options={{ layout: 'tabs', defaultValues: { billingDetails: { email } } }}
           onReady={() => {
             setIsElementReady(true);
             emitBusinessEvent({
@@ -1657,7 +1765,7 @@ const InnerStripePaymentForm: React.FC<PaymentStepFormProps> = ({
               <span>Processing payment...</span>
             </>
           ) : (
-            <span>Pay {currentTierMeta.formattedPrice} and submit order</span>
+            <span>Pay ${(lockedAttempt.amountCents / 100).toFixed(2)} and submit order</span>
           )}
         </button>
       </div>
@@ -1719,7 +1827,7 @@ const FallbackSimulatedPaymentForm: React.FC<PaymentStepFormProps> = ({
         <div className="text-[11px] font-mono text-sky-400 font-bold uppercase tracking-wider mb-1">
           CONFIRM ORDER • DOCKET: {lockedAttempt.docketId}
         </div>
-        <h2 id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
+        <h2 tabIndex={-1} id="checkout-modal-title" className="text-xl font-bold text-white tracking-tight">
           Enter payment details
         </h2>
         <p id="checkout-modal-desc" className="text-xs text-slate-400 mt-1">
@@ -1744,7 +1852,7 @@ const FallbackSimulatedPaymentForm: React.FC<PaymentStepFormProps> = ({
         <div className="border-t border-slate-800/80 pt-1.5 flex justify-between items-center text-sm">
           <span className="font-bold text-white">Amount Due:</span>
           <span className="font-mono font-bold text-sky-400 text-base">
-            {currentTierMeta.formattedPrice}
+            ${(lockedAttempt.amountCents / 100).toFixed(2)}
           </span>
         </div>
       </div>
@@ -1842,7 +1950,7 @@ const FallbackSimulatedPaymentForm: React.FC<PaymentStepFormProps> = ({
               <span>Processing payment...</span>
             </>
           ) : (
-            <span>Pay {currentTierMeta.formattedPrice} and submit order</span>
+            <span>Pay ${(lockedAttempt.amountCents / 100).toFixed(2)} and submit order</span>
           )}
         </button>
       </div>

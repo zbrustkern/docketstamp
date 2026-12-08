@@ -15,6 +15,7 @@ import {
   MapPin,
   Feather,
 } from "lucide-react";
+import { DOCKET_PRICING_TIERS, formatDocketPrice } from "@/src/lib/docket/notices";
 import { Order } from "@/lib/types";
 import { getOrderHistoryPresentation } from "@/lib/account/order-history";
 import { useAuth } from "@/context/AuthContext";
@@ -208,6 +209,9 @@ export default function OrderStatusPage() {
   }
 
   const history = getOrderHistoryPresentation(order);
+  const purchasedTier = order.serviceLevel === 'FIRST_CLASS' ? DOCKET_PRICING_TIERS.first_class
+    : order.serviceLevel === 'CERTIFIED' ? DOCKET_PRICING_TIERS.certified
+    : order.serviceLevel === 'CERTIFIED_RETURN_RECEIPT' ? DOCKET_PRICING_TIERS.certified_return_receipt : null;
 
   return (
     <div className="min-h-screen bg-[#0F172A] pb-20 text-slate-100">
@@ -302,6 +306,10 @@ export default function OrderStatusPage() {
             <div><dt className="text-xs text-slate-400">Docket reference</dt><dd className="mt-1 font-mono text-slate-100 break-all">{history.docketReference}</dd></div>
             <div><dt className="text-xs text-slate-400">Recorded service level</dt><dd className="mt-1 text-slate-100">{history.serviceLevel}</dd></div>
           </dl>
+          {purchasedTier && <div className="text-xs leading-relaxed text-slate-400"><p>{purchasedTier.name}</p><p className="mt-2">{purchasedTier.records.join('. ')}.</p><p className="mt-2">{purchasedTier.limitations.join(' ')}</p></div>}
+          {order.serviceLevel === 'CERTIFIED_RETURN_RECEIPT' && (history.returnReceiptUrl
+            ? <a href={history.returnReceiptUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-sky-700 px-4 py-2 text-sm text-sky-200">View supplied electronic Return Receipt <ExternalLink className="h-4 w-4" /></a>
+            : <p className="text-sm text-slate-400">No electronic Return Receipt is recorded for this order. A receipt request does not guarantee a signature or returned receipt.</p>)}
           {history.trackingNumber && <p className="text-sm text-slate-200">USPS Tracking Number: <span className="font-mono">{history.trackingNumber}</span></p>}
           {history.trackingUrl && (
             <div className="pt-1">
@@ -309,7 +317,7 @@ export default function OrderStatusPage() {
                 Track on USPS.com <ExternalLink className="w-4 h-4" />
               </a>
               <p className="text-xs text-slate-400 mt-2">
-                USPS tracking updates typically appear within 24–48 hours once inducted at the postal sorting facility.
+                USPS tracking updates appear when supplied by the postal provider. Processing and delivery estimates are not guarantees.
               </p>
             </div>
           )}
@@ -353,7 +361,7 @@ export default function OrderStatusPage() {
             <dl className="space-y-3 text-sm">
               <div><dt className="text-xs text-slate-400">Order reference</dt><dd className="mt-1 font-mono text-slate-100 break-all">{order.id}</dd></div>
               <div><dt className="text-xs text-slate-400">Created</dt><dd className="mt-1 text-slate-100">{order.createdAt ? new Date(order.createdAt).toLocaleString() : "Not available"}</dd></div>
-              <div><dt className="text-xs text-slate-400">Payment amount recorded</dt><dd className="mt-1 text-slate-100">{Number.isFinite(order.amountInCents) ? `$${(order.amountInCents / 100).toFixed(2)}` : "Not available"}</dd></div>
+              <div><dt className="text-xs text-slate-400">Payment amount recorded</dt><dd className="mt-1 text-slate-100">{Number.isFinite(order.amountInCents) ? formatDocketPrice(order.amountInCents) : "Not available"}</dd></div>
               {order.fulfillmentError && <div><dt className="text-xs text-rose-300">Processing note</dt><dd className="mt-1 text-rose-100">{order.fulfillmentError}</dd></div>}
             </dl>
           </div>

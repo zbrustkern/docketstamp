@@ -1,3 +1,7 @@
+import { PublicTemplateGate } from '@/src/components/docket/PublicTemplateGate';
+import { getPubliclyEligibleSlugs } from '@/src/lib/docket/template-policy';
+import { getPublicAvailabilityForRequest } from '@/lib/public-template-availability';
+export const dynamic = 'force-dynamic';
 import React from 'react';
 import Link from 'next/link';
 import {
@@ -25,55 +29,11 @@ export const metadata = publicShareMetadata({
   path: '/',
 });
 
-export default function HomePage() {
-  const pricingTiers = [
-    {
-      id: 'first_class',
-      name: 'USPS First-Class Mail',
-      price: DOCKET_PRICING_TIERS.first_class.formattedPrice,
-      tag: 'Standard Mail',
-      description:
-        'Direct induction into the USPS First-Class postal stream with full DocketStamp certification record and PDF proof archive.',
-      features: [
-        'Official DocketStamp certification record',
-        'CASS-certified USPS address standardization',
-        'Full PDF proof archive and dispatch certificate',
-        'USPS First-Class physical induction',
-      ],
-      isRecommended: false,
-    },
-    {
-      id: 'certified',
-      name: 'USPS Certified Mail®',
-      price: DOCKET_PRICING_TIERS.certified.formattedPrice,
-      tag: 'Certified Mail option',
-      description:
-        'Official USPS Certified Mail® with unique tracking number, barcode chain-of-custody, and postmark verification.',
-      features: [
-        'Everything in First-Class Mail',
-        'USPS Certified Mail® barcode and unique tracking number',
-        'Official USPS proof of mailing and postmark verification',
-        'Live transit tracking and delivery confirmation scans',
-        'Permanent physical dispatch audit record',
-      ],
-      isRecommended: true,
-    },
-    {
-      id: 'certified_return_receipt',
-      name: 'Certified Mail® + Return Receipt',
-      price: DOCKET_PRICING_TIERS.certified_return_receipt.formattedPrice,
-      tag: 'Return Receipt option',
-      description:
-        'Maximum legal leverage: USPS Certified Mail® with Electronic Return Receipt (ERR) signature delivery verification.',
-      features: [
-        'Everything in USPS Certified Mail®',
-        'USPS Electronic Return Receipt (ERR) signature delivery verification',
-        'Legally recognized proof of recipient delivery and signature record',
-        'Automated permanent return receipt PDF archival',
-      ],
-      isRecommended: false,
-    },
-  ];
+export default async function HomePage() {
+  const initialAvailability = await getPublicAvailabilityForRequest();
+  const pricingTiers = (getPubliclyEligibleSlugs(initialAvailability).length ? Object.values(DOCKET_PRICING_TIERS) : []).map(tier => ({
+    ...tier, price: tier.formattedPrice, tag: tier.name, isRecommended: tier.id === 'certified',
+  }));
 
   const faqs = [
     {
@@ -151,7 +111,7 @@ export default function HomePage() {
 
       {/* 2. Hero Section: Focused Chooser & Shared-Renderer Paper Preview */}
       <main>
-        <InteractiveHomeWorkbench />
+        <InteractiveHomeWorkbench initialAvailability={initialAvailability} />
       </main>
 
       {/* 3. Three-Step Process Strip */}
@@ -216,7 +176,7 @@ export default function HomePage() {
       </section>
 
       {/* 4. Transparent Informational USPS Pricing Section */}
-      <section
+      <PublicTemplateGate initialAvailability={initialAvailability}><section
         id="pricing"
         className="py-12 sm:py-16 px-4 sm:px-6 max-w-7xl mx-auto space-y-8 scroll-mt-16"
       >
@@ -278,6 +238,7 @@ export default function HomePage() {
                       </li>
                     ))}
                   </ul>
+                  <p className="text-xs leading-relaxed text-slate-400">{tier.limitations.join(' ')}</p>
                 </div>
               </div>
 
@@ -302,6 +263,8 @@ export default function HomePage() {
           Mailing options and prices are shown for review before checkout. Available provider records depend on the selected service.
         </p>
       </section>
+
+      </PublicTemplateGate>
 
       {/* 5. Company Directory Callout & Hash Anchor Aliases */}
       <section

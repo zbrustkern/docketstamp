@@ -21,14 +21,16 @@ import {
   MailTierId,
   AddressVerificationStatus,
 } from '@/lib/docket/types';
-import { getNoticeBySlug } from '@/lib/docket/notices';
+import { DOCKET_PRICING_TIERS, getNoticeBySlug } from '@/lib/docket/notices';
 import { interpolateNotice, generateDocketId } from '@/lib/docket/renderer/interpolate';
 import { assessPhysicalFit } from '@/lib/docket/renderer/physical-fit';
 import { LivePaperSheet } from './LivePaperSheet';
 import { GuidedFieldDrawer } from './GuidedFieldDrawer';
 import { lookupPostalCodeLocally } from './postal-code-lookup-client';
 import { StickyExecutionBar } from './StickyExecutionBar';
-import { CheckoutModal } from './CheckoutModal';
+import { SaveDraftLink } from './SaveDraftLink';
+import { interpolatedNoticeToText } from '@/lib/docket/renderer/notice-preview';
+import { CheckoutModal, type LockedPreview } from './CheckoutModal';
 import { AgentStagedBanner } from './AgentStagedBanner';
 import { useAgentHydration } from '@/hooks/useAgentHydration';
 import { useWebMcpTools } from '@/hooks/useWebMcpTools';
@@ -43,7 +45,7 @@ import {
 import { trackFunnelEvent } from '@/lib/telemetry';
 import { EntrySource } from '@/lib/types';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
-import { evaluateTemplateAvailability } from '@/src/lib/docket/template-policy';
+import { evaluateTemplateAvailability, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
 import { TemplateLocationFields } from './TemplateLocationFields';
 import { emitBusinessEvent } from '@/lib/admin-console/measurement/client';
 import { useAuth } from '@/context/AuthContext';
@@ -55,13 +57,19 @@ export interface DocumentWorkspaceProps {
   notice?: NoticeTemplateDefinition;
   slug?: string;
   initialValues?: Record<string, string>;
+  initialAvailability?: PublicAvailabilityResponse | null;
 }
 
 export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   notice: propNotice,
   slug,
+  initialAvailability,
   initialValues = {},
 }) => {
+  // Personal query inputs, session recovery and docket identifiers belong only
+  // to this tab. The server page supplies the public facts and requirements.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const notice = propNotice || (slug ? getNoticeBySlug(slug) : undefined);
 
   if (!notice) {
@@ -75,25 +83,17 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     );
   }
 
-  return (
-    <React.Suspense
-      fallback={
-        <div className="min-h-screen bg-[#0F172A] text-slate-400 flex items-center justify-center font-mono text-sm">
-          Loading Docket Workspace...
-        </div>
-      }
-    >
-      <DocumentWorkspaceInner notice={notice} initialValues={initialValues} />
-    </React.Suspense>
-  );
+  if (!mounted) return null;
+  return <DocumentWorkspaceInner key={notice.slug} notice={notice} initialValues={initialValues} initialAvailability={initialAvailability} />;
 };
 
 const DocumentWorkspaceInner: React.FC<{
   notice: NoticeTemplateDefinition;
   initialValues?: Record<string, string>;
-}> = ({ notice, initialValues = {} }) => {
+  initialAvailability?: PublicAvailabilityResponse | null;
+}> = ({ notice, initialValues = {}, initialAvailability }) => {
   const searchParams = useSearchParams();
-  const availabilityState = useTemplateAvailability();
+  const availabilityState = useTemplateAvailability(initialAvailability);
   const { user } = useAuth();
   const accountContext = user?.uid || null;
 
@@ -113,6 +113,9 @@ const DocumentWorkspaceInner: React.FC<{
   const [isAffirmed, setIsAffirmed] = useState(false);
   const [signatureInvalidatedByEdit, setSignatureInvalidatedByEdit] = useState(false);
   const [selectedTier, setSelectedTier] = useState<MailTierId>(initialResolved.selectedTier);
+  const tierExplicit = useRef(initialResolved.tierExplicit);
+  const [receiptEmail, setReceiptEmail] = useState('');
+  const [lockedPreview, setLockedPreview] = useState<LockedPreview | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<AddressVerificationStatus>('unverified');
   const [workflowStep, setWorkflowStep] = useState<WorkspaceWorkflowStep>('details');
   const [draftIdentity, setDraftIdentity] = useState(() => getOrCreateDraftIdentity(notice.slug, accountContext));
@@ -154,6 +157,10 @@ const DocumentWorkspaceInner: React.FC<{
     setUserValues({ ...scopedDraft.userValues, docketId: scopedDocketId });
     setDocketId(scopedDocketId);
     setSelectedTier(scopedDraft.selectedTier);
+    tierExplicit.current = scopedDraft.tierExplicit;
+    setReceiptEmail('');
+    setLockedPreview(null);
+    hasAutoAdvancedRef.current = false;
     setDraftIdentity(identity);
     draftRevisionRef.current = identity.draftRevision;
     setDraftRevision(identity.draftRevision);
@@ -281,6 +288,9 @@ const DocumentWorkspaceInner: React.FC<{
       historyReadinessRef.current.paymentReady = false;
       setDraftRevision(nextRev);
       setUserValues(mergedValues);
+      setIsSignatureAdopted(false);
+      setIsAffirmed(false);
+      if (isSignatureAdopted) setSignatureInvalidatedByEdit(true);
       const nextEvidence = review.standardizedEvidence;
       const otherRole: VerifiedAddressRole = role === 'sender' ? 'recipient' : 'sender';
       const otherWasVerified = addressReview[otherRole]?.status === 'verified';
@@ -380,26 +390,6 @@ const DocumentWorkspaceInner: React.FC<{
     });
   }, [notice.slug, initialResolved.selectedRecipientId, selectedTier, entrySource]);
 
-  // Hook 2: Chrome 149+ WebMCP in-browser agent tool integration
-  useWebMcpTools({
-    notice,
-    currentValues: userValues,
-    onUpdateValues: (fields) => {
-      draftRevisionRef.current += 1; setDraftRevision(draftRevisionRef.current);
-      setIsSignatureAdopted(false); setIsAffirmed(false); setAddressEvidence({}); setAddressReview({});
-      setUserValues((prev) => {
-        for (const k of Object.keys(fields)) {
-          userEditedKeysRef.current.add(k);
-        }
-        return {
-          ...prev,
-          ...fields,
-        };
-      });
-    },
-    onSelectTier: (tier) => { userEditedKeysRef.current.add('tier'); historyReadinessRef.current.paymentReady = false; setSelectedTier(tier); },
-  });
-
   // Synchronize hydrated values when ready without overwriting subsequent user edits
   useEffect(() => {
     if (Object.keys(hydration.hydratedValues).length > 0) {
@@ -433,14 +423,17 @@ const DocumentWorkspaceInner: React.FC<{
 
   // Synchronize hydrated tier if provided by query param, stage, or verified recipient
   useEffect(() => {
-    if (hydration.hydratedTier && !hydration.explicitKeys?.includes('tier') && !userEditedKeysRef.current.has('tier')) {
+    if (userEditedKeysRef.current.has('tier')) return;
+    const stagedTier = hydration.stagedSource === 'stage' && !hydration.isLoadingStage && !hydration.stageError;
+    if (hydration.hydratedTier && (stagedTier || hydration.explicitKeys.includes('tier') || !tierExplicit.current)) {
+      if (stagedTier || hydration.explicitKeys.includes('tier')) tierExplicit.current = true;
       if (hydration.hydratedTier !== selectedTier) {
         draftRevisionRef.current += 1; historyReadinessRef.current.paymentReady = false; setDraftRevision(draftRevisionRef.current);
         setIsSignatureAdopted(false); setIsAffirmed(false); setAddressEvidence({}); setAddressReview({});
       }
       setSelectedTier(hydration.hydratedTier);
     }
-  }, [hydration.hydratedTier, hydration.explicitKeys]);
+  }, [hydration.hydratedTier, hydration.explicitKeys, hydration.stagedSource, hydration.isLoadingStage, hydration.stageError]);
 
   // Deterministic real validation
   const validation = useMemo(() => {
@@ -470,34 +463,28 @@ const DocumentWorkspaceInner: React.FC<{
   // Session-scoped draft persistence (tab-scoped, no permanent sensitive data in localStorage)
   useEffect(() => {
     if (!isDraftStorageScopeCurrent(draftAccountContext, accountContext)) return;
+    if (hydration.stageId && (hydration.isLoadingStage || hydration.stageError || hydration.stagedSource !== 'stage')) return;
     saveNoticeDraft(notice.slug, {
       userValues,
       selectedRecipientId: userValues.bureauEntityId || hydration.explicitRecipientId,
       selectedTier,
+      tierExplicit: tierExplicit.current,
       docketId,
       draftId: draftIdentity.draftId,
       draftRevision,
     }, accountContext);
   }, [notice.slug, userValues, selectedTier, docketId, hydration.explicitRecipientId, draftIdentity.draftId, draftRevision, accountContext, draftAccountContext]);
 
-  // Automatically advance drawer stepper upon hydration completion
+  // Move once when a complete entry or prefilling action becomes ready.
   useEffect(() => {
-    if (!hydration.isLoadingStage && hydration.isStaged && !hasAutoAdvancedRef.current) {
+    if (hydration.isLoadingStage || hydration.stageError || isSignatureAdopted || hasAutoAdvancedRef.current) return;
+    if (validation.isValid) {
       hasAutoAdvancedRef.current = true;
-      if (validation.isValid && !isSignatureAdopted) {
-        // All fields are filled; focus signature adoption step
-        setActiveFieldKey('signature');
-      } else if (validation.firstInvalidFieldKey) {
-        setActiveFieldKey(validation.firstInvalidFieldKey);
-      }
+      setActiveFieldKey('signature');
+    } else if (hydration.isStaged && !userEditedKeysRef.current.size && validation.firstInvalidFieldKey) {
+      setActiveFieldKey(validation.firstInvalidFieldKey);
     }
-  }, [
-    hydration.isLoadingStage,
-    hydration.isStaged,
-    validation.isValid,
-    validation.firstInvalidFieldKey,
-    isSignatureAdopted,
-  ]);
+  }, [hydration.isLoadingStage, hydration.stageError, hydration.isStaged, validation.isValid, validation.firstInvalidFieldKey, isSignatureAdopted]);
 
   // Real-time pure deterministic interpolation
   const interpolatedDoc = useMemo(() => {
@@ -573,11 +560,63 @@ const DocumentWorkspaceInner: React.FC<{
   };
 
   const handleTierChange = (tier: MailTierId) => {
-    if (tier === selectedTier) return;
+    tierExplicit.current = true;
     userEditedKeysRef.current.add('tier');
     historyReadinessRef.current.paymentReady = false;
     setSelectedTier(tier);
   };
+
+  const recommendTier = (tier: MailTierId) => {
+    if (!tierExplicit.current && !hydration.stageId) setSelectedTier(tier);
+  };
+
+  useWebMcpTools({
+    notice,
+    currentValues: userValues,
+    canEdit: !isCheckoutOpen && !hydration.isLoadingStage && !hydration.stageError,
+    getPreview: () => lockedPreview ? { previewKind: 'frozen', ...lockedPreview } : {
+      previewKind: 'draft',
+      previewText: interpolatedNoticeToText(interpolatedDoc, { signatureAdopted: isSignatureAdopted }),
+      tier: selectedTier,
+      totalCents: DOCKET_PRICING_TIERS[selectedTier].priceCents,
+    },
+    getStatus: () => {
+      const cassStatus = Object.fromEntries((['sender', 'recipient'] as const).map(role => {
+        const verified = isAddressEvidenceCurrent({ evidence: addressEvidence[role], draftId: draftIdentity.draftId, draftRevision });
+        const status = addressReview[role]?.status;
+        return [role, verified ? 'verified' : status === 'verified' ? 'expired' : status || 'unverified'];
+      }));
+      const missingRequiredFields = validation.missingOrInvalidFields.filter(key => !userValues[key]?.trim());
+      const invalidFields = Object.fromEntries(Object.entries(validation.fieldErrors).filter(([key]) => !missingRequiredFields.includes(key)));
+      let nextAction = 'confirm_document';
+      if (hydration.isLoadingStage || hydration.stageError) nextAction = hydration.stageError ? 'retry_draft' : 'loading_draft';
+      else if (!validation.isValid) nextAction = 'complete_fields';
+      else if (!physicalFit.fits) nextAction = 'shorten_letter';
+      else if (!isSignatureAdopted || !isAffirmed) nextAction = 'review_and_sign';
+      else if (!receiptEmail) nextAction = 'enter_receipt_email';
+      else if (!lockedPreview) nextAction = Object.values(cassStatus).includes('suggestion') ? 'review_address' : 'verify_and_lock';
+      else if (workflowStep === 'payment') nextAction = 'payment';
+      return { missingRequiredFields, invalidFields, cassStatus, nextAction, tier: selectedTier };
+    },
+    onUpdateValues: fields => {
+      draftRevisionRef.current += 1;
+      historyReadinessRef.current.paymentReady = false;
+      setDraftRevision(draftRevisionRef.current);
+      for (const key of Object.keys(fields)) userEditedKeysRef.current.add(key);
+      if (isSignatureAdopted) setSignatureInvalidatedByEdit(true);
+      setIsSignatureAdopted(false);
+      setIsAffirmed(false);
+      setAddressEvidence({});
+      setAddressReview({});
+      setVerificationStatus('unverified');
+      setUserValues(previous => ({ ...previous, ...fields }));
+      setMobileView('drawer');
+      hasAutoAdvancedRef.current = false;
+    },
+    onSelectTier: handleTierChange,
+    onRecommendTier: recommendTier,
+    onReceiptEmailChange: setReceiptEmail,
+  });
 
   const handleNextRequiredField = () => {
     if (!validation.isValid) {
@@ -708,7 +747,15 @@ const DocumentWorkspaceInner: React.FC<{
       ...freshResolved.userValues,
       docketId: freshDocketId,
     });
+    setDocketId(freshDocketId);
     setSelectedTier(freshResolved.selectedTier);
+    tierExplicit.current = freshResolved.tierExplicit;
+    hasAutoAdvancedRef.current = false;
+    setReceiptEmail('');
+    setLockedPreview(null);
+    setAddressEvidence({});
+    setAddressReview({});
+    hydration.startFresh();
     setActiveFieldKey(notice.fields[0]?.key || null);
   };
 
@@ -752,6 +799,14 @@ const DocumentWorkspaceInner: React.FC<{
         }
         docketId={docketId}
       />
+
+      {hydration.stageError ? (
+        <div role="alert" className="bg-amber-100 p-3 text-sm text-slate-900">
+          The saved draft could not be opened.
+          <button type="button" className="ml-3 underline" onClick={hydration.retryStageLoad}>Retry</button>
+          <button type="button" className="ml-3 underline" onClick={hydration.startFresh}>Start fresh</button>
+        </div>
+      ) : !hydration.isLoadingStage && <SaveDraftLink notice={notice} values={userValues} tier={selectedTier} />}
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
@@ -812,6 +867,7 @@ const DocumentWorkspaceInner: React.FC<{
           }`}
         >
           <GuidedFieldDrawer
+            onRecommendTier={recommendTier}
             notice={notice}
             userValues={userValues}
             onChange={handleFieldValueChange}
@@ -839,6 +895,9 @@ const DocumentWorkspaceInner: React.FC<{
       {/* Checkout Modal */}
       <CheckoutModal
         isOpen={isCheckoutOpen}
+        receiptEmail={receiptEmail}
+        onReceiptEmailChange={setReceiptEmail}
+        onLockedPreviewChange={setLockedPreview}
         onClose={() => { setIsCheckoutOpen(false); transitionWorkflowStep('review'); }}
         onWorkflowStepChange={(step) => { if (step === 'payment') historyReadinessRef.current.paymentReady = true; transitionWorkflowStep(step); }}
         workflowStep={workflowStep}

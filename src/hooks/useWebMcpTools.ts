@@ -1,250 +1,174 @@
 'use client';
 
-/**
- * useWebMcpTools Hook
- *
- * Implements Section 4.1 & 4.2 of docs/DOCKETSTAMP_AGENTIC_EXPANSION.md:
- * - Client-side hook implementing Chrome 149+ WebMCP specification (Model Context Protocol in browser)
- * - Detects navigator.modelContext?.registerTool or window.modelContext?.registerTool
- * - Registers tool `fill_docket_fields` with dynamic Notice cartridge input schema
- * - Exposes callbacks for live workspace field updates and tier adjustments
- * - Cleans up and unregisters the tool on component unmount
- */
-
-import { useState, useEffect, useRef } from 'react';
-import { NoticeTemplateDefinition, MailTierId } from '@/lib/docket/types';
+import { useEffect, useRef } from 'react';
+import type { NoticeTemplateDefinition, MailTierId } from '@/lib/docket/types';
 import { fetchTemplateAvailability } from '@/src/lib/docket/availability-client';
 import { evaluateTemplateAvailability } from '@/src/lib/docket/template-policy';
 import { getVerifiedRecipientById } from '@/lib/docket/data/verified-recipients';
+import { resolveRecipientCompatibility } from '@/lib/docket/chooser-routing';
+import { assertNonFitnessEntity } from '@/lib/docket/guardrails';
+import { DOCKET_PRICING_TIERS } from '@/lib/docket/notices';
+import { supportedDraftFields } from '@/lib/docket/renderer/notice-preview';
 
-export interface UseWebMcpToolsOptions {
+export interface WorkspaceTools {
   notice: NoticeTemplateDefinition;
-  currentValues?: Record<string, string>;
+  currentValues: Record<string, string>;
+  getPreview: () => object;
+  getStatus: () => object;
   onUpdateValues: (fields: Record<string, string>) => void;
-  onSelectTier?: (tier: MailTierId) => void;
+  onSelectTier: (tier: MailTierId) => void;
+  onRecommendTier: (tier: MailTierId) => void;
+  onReceiptEmailChange: (email: string) => void;
+  canEdit: boolean;
 }
 
-export interface UseWebMcpToolsResult {
-  isSupported: boolean;
-  isRegistered: boolean;
-  toolName: string;
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-const TOOL_NAME = 'fill_docket_fields';
+export function createWorkspaceTools(current: () => WorkspaceTools, signal: AbortSignal) {
+  const { notice } = current();
+  const keys = supportedDraftFields(notice);
+  const properties = Object.fromEntries([...keys].map(key => {
+    const field = notice.fields.find(item => item.key === key);
+    return [key, { type: 'string', description: field?.label || key,
+      ...(field?.options?.length ? { enum: field.options.map(option => option.value) } : {}) }];
+  }));
+  const fieldsSchema = { type: 'object', properties, additionalProperties: false };
 
-export function useWebMcpTools({
-  notice,
-  currentValues = {},
-  onUpdateValues,
-  onSelectTier,
-}: UseWebMcpToolsOptions): UseWebMcpToolsResult {
-  const [isSupported, setIsSupported] = useState(false);
-  const [isRegistered, setIsRegistered] = useState(false);
-  const registrationRef = useRef<any>(null);
-  const currentValuesRef = useRef(currentValues);
-  currentValuesRef.current = currentValues;
+  async function availability(values: Record<string, string>) {
+    const policy = await fetchTemplateAvailability(fetch, signal);
+    const entry = policy.templates.find(item => item.slug === notice.slug);
+    if (!entry || signal.aborted) throw new Error('Unavailable workspace');
+    return evaluateTemplateAvailability(entry, values);
+  }
 
-  // Keep latest callbacks in refs so the registered tool always invokes current state handlers
-  const onUpdateValuesRef = useRef(onUpdateValues);
-  onUpdateValuesRef.current = onUpdateValues;
-
-  const onSelectTierRef = useRef(onSelectTier);
-  onSelectTierRef.current = onSelectTier;
-
-  useEffect(() => {
-    // Check for Chrome 149+ Model Context API
-    const mc =
-      typeof navigator !== 'undefined' && (navigator as any).modelContext
-        ? (navigator as any).modelContext
-        : typeof window !== 'undefined' && (window as any).modelContext
-        ? (window as any).modelContext
-        : null;
-
-    if (!mc || typeof mc.registerTool !== 'function') {
-      setIsSupported(false);
-      setIsRegistered(false);
-      return;
-    }
-
-    setIsSupported(true);
-
-    // Build dynamic input schema based on current notice cartridge
-    const dynamicProperties: Record<string, any> = {
-      recipientId: {
-        type: 'string',
-        description: 'Verified institutional recipient identifier (e.g. leg_wth, cra_eqf, tel_cmc).',
-      },
-      tier: {
-        type: 'string',
-        enum: ['first_class', 'certified', 'certified_return_receipt'],
-        description: 'USPS mail service tier for dispatch.',
-      },
-      fields: {
-        type: 'object',
-        description: 'Key-value map of form field values to populate on the notice sheet.',
-        additionalProperties: { type: 'string' },
-      },
-    };
-
-    // Add explicit notice field properties for LLM tool introspection
-    for (const field of notice.fields) {
-      dynamicProperties[field.key] = {
-        type: 'string',
-        description: `${field.label} (${field.docusignTagLabel})`,
-      };
-    }
-
-    // Add standard address properties
-    const standardFields = [
-      'senderFullName',
-      'senderAddressLine1',
-      'senderAddressLine2',
-      'senderCity',
-      'senderState',
-      'senderZip',
-      'recipientFormalName',
-      'recipientAddressLine1',
-      'recipientAddressLine2',
-      'recipientCity',
-      'recipientState',
-      'recipientZip',
-      'propertyState',
-      'consumerResidenceState',
-    ];
-
-    for (const key of standardFields) {
-      if (!dynamicProperties[key]) {
-        dynamicProperties[key] = {
-          type: 'string',
-          description: `Standard field: ${key}`,
-        };
+  async function fill(input: unknown) {
+    if (!isObject(input)) return { success: false, code: 'INVALID_INPUT' };
+    const { fields = {}, recipientId, tier, receiptEmail, ...flat } = input;
+    if (!isObject(fields)) return { success: false, code: 'INVALID_FIELDS' };
+    const updates: Record<string, string> = {};
+    for (const [key, value] of [...Object.entries(fields), ...Object.entries(flat)]) {
+      if (!keys.has(key) || typeof value !== 'string' || value.length > 1000) {
+        return { success: false, code: 'INVALID_FIELD', field: key };
       }
+      updates[key] = value;
+    }
+    if (tier !== undefined && (typeof tier !== 'string' || !Object.hasOwn(DOCKET_PRICING_TIERS, tier))) {
+      return { success: false, code: 'INVALID_TIER' };
+    }
+    if (receiptEmail !== undefined && (typeof receiptEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receiptEmail))) {
+      return { success: false, code: 'INVALID_EMAIL' };
     }
 
-    const toolDefinition = {
-      name: TOOL_NAME,
-      description: `Populate or update form fields on the active DocketStamp notice sheet for "${notice.title}".`,
-      inputSchema: {
-        type: 'object',
-        properties: dynamicProperties,
-      },
-      execute: async (input: any) => {
-        try {
-          const updates: Record<string, string> = {};
-
-          // Extract values from nested 'fields' property if provided
-          if (input && typeof input.fields === 'object' && input.fields !== null) {
-            for (const [k, v] of Object.entries(input.fields)) {
-              if (typeof v === 'string') {
-                updates[k] = v;
-              }
-            }
-          }
-
-          // Extract direct top-level field matches
-          if (input && typeof input === 'object') {
-            for (const [k, v] of Object.entries(input)) {
-              if (k !== 'fields' && k !== 'recipientId' && k !== 'tier' && typeof v === 'string') {
-                updates[k] = v;
-              }
-            }
-          }
-
-          // Recheck current policy before browser agents change a draft.
-          const policy = await fetchTemplateAvailability();
-          const entry = policy.templates.find(item => item.slug === notice.slug);
-          if (!entry) return { success: false, code: 'TEMPLATE_UNAVAILABLE', error: 'This notice is not currently available.' };
-          const decision = evaluateTemplateAvailability(entry, { ...currentValuesRef.current, ...updates });
-          if (!decision.allowed) return { success: false, code: decision.code, error: decision.message, requiredFields: decision.requiredFields };
-
-          // Handle recipientId resolution
-          if (input?.recipientId && typeof input.recipientId === 'string') {
-            const rec = getVerifiedRecipientById(input.recipientId);
-            if (rec) {
-              updates.recipientFormalName = rec.formalRecipientLine || rec.brandName;
-              updates.recipientAddressLine1 = rec.addressLine1;
-              updates.recipientCity = rec.city;
-              updates.recipientState = rec.state;
-              updates.recipientZip = rec.zip;
-              if (notice.slug.includes('credit-bureau') || rec.category === 'credit_bureau') {
-                updates.bureauEntityId = rec.id;
-              }
-              if (rec.recommendedTier && onSelectTierRef.current) {
-                onSelectTierRef.current(rec.recommendedTier);
-              }
-            }
-          }
-
-          // Handle mail tier update
-          if (
-            input?.tier &&
-            (input.tier === 'first_class' ||
-              input.tier === 'certified' ||
-              input.tier === 'certified_return_receipt')
-          ) {
-            if (onSelectTierRef.current) {
-              onSelectTierRef.current(input.tier as MailTierId);
-            }
-          }
-
-          // Apply updates to workspace state
-          if (Object.keys(updates).length > 0) {
-            onUpdateValuesRef.current(updates);
-          }
-
-          return {
-            success: true,
-            updatedCount: Object.keys(updates).length,
-            updatedKeys: Object.keys(updates),
-            message: `Successfully updated ${Object.keys(updates).length} fields on DocketStamp instrument.`,
-          };
-        } catch (err: any) {
-          return {
-            success: false,
-            error: err.message || 'Unknown error updating fields',
-          };
-        }
-      },
-      // Compatibility aliases for different WebMCP draft runner implementations
-      handler: async (input: any) => {
-        return (toolDefinition as any).execute(input);
-      },
-      run: async (input: any) => {
-        return (toolDefinition as any).execute(input);
-      },
-    };
-
+    const recipientKey = recipientId ?? updates.bureauEntityId;
+    const recipient = typeof recipientKey === 'string' ? getVerifiedRecipientById(recipientKey) : undefined;
+    if (recipientKey !== undefined) {
+      if (!recipient || !resolveRecipientCompatibility(recipient, notice.slug).isCompatible) {
+        return { success: false, code: 'INCOMPATIBLE_RECIPIENT' };
+      }
+      Object.assign(updates, {
+        recipientFormalName: recipient.formalRecipientLine || recipient.brandName,
+        recipientAddressLine1: recipient.addressLine1,
+        recipientAddressLine2: recipient.addressLine2 || '',
+        recipientCity: recipient.city,
+        recipientState: recipient.state,
+        recipientZip: recipient.zip,
+      });
+      if (recipient.category === 'credit_bureau') updates.bureauEntityId = recipient.id;
+    }
+    const initial = current();
+    if (!initial.canEdit) return { success: false, code: 'RETURN_TO_DETAILS' };
+    const merged = { ...initial.currentValues, ...updates };
     try {
-      const reg = mc.registerTool(toolDefinition);
-      registrationRef.current = reg;
-      setIsRegistered(true);
-    } catch (err) {
-      console.warn('[useWebMcpTools] Failed to register WebMCP tool:', err);
-      setIsRegistered(false);
+      assertNonFitnessEntity(merged);
+    } catch {
+      return { success: false, code: 'CONFLICT_OF_INTEREST' };
     }
+    const decision = await availability(merged);
+    if (!decision.allowed) return { ...decision, success: false };
+    const latest = current();
+    if (!latest.canEdit || initial.currentValues !== latest.currentValues || signal.aborted) {
+      return { success: false, code: 'DRAFT_CHANGED' };
+    }
+    if (tier) latest.onSelectTier(tier as MailTierId);
+    else if (recipient?.recommendedTier) latest.onRecommendTier(recipient.recommendedTier);
+    if (typeof receiptEmail === 'string') latest.onReceiptEmailChange(receiptEmail);
+    const changed = Object.fromEntries(Object.entries(updates).filter(([key, value]) => latest.currentValues[key] !== value));
+    if (Object.keys(changed).length) latest.onUpdateValues(changed);
+    return { success: true, updatedKeys: Object.keys(changed), updatedCount: Object.keys(changed).length };
+  }
 
-    return () => {
+  function tool(name: string, description: string, inputSchema: object, action: (input: unknown) => Promise<object>) {
+    const execute = async (input: unknown) => {
       try {
-        if (registrationRef.current) {
-          if (typeof registrationRef.current.unregister === 'function') {
-            registrationRef.current.unregister();
-          } else if (typeof registrationRef.current.dispose === 'function') {
-            registrationRef.current.dispose();
-          }
-        }
-        if (mc && typeof mc.unregisterTool === 'function') {
-          mc.unregisterTool(TOOL_NAME);
-        }
-      } catch (err) {
-        console.warn('[useWebMcpTools] Failed to clean up WebMCP tool:', err);
+        return await action(input);
+      } catch {
+        return { success: false, code: 'WORKSPACE_UNAVAILABLE' };
       }
-      setIsRegistered(false);
     };
-  }, [notice]);
+    return { name, description, inputSchema, execute, handler: execute, run: execute };
+  }
 
-  return {
-    isSupported,
-    isRegistered,
-    toolName: TOOL_NAME,
+  const empty = { type: 'object', properties: {}, additionalProperties: false };
+  return [
+    tool('fill_docket_fields', 'Fill draft facts, a compatible recipient, mailing tier or receipt email. Review and approve in the workspace.', {
+      type: 'object', additionalProperties: false,
+      properties: {
+        ...properties, fields: fieldsSchema, recipientId: { type: 'string' },
+        tier: { type: 'string', enum: Object.keys(DOCKET_PRICING_TIERS) },
+        receiptEmail: { type: 'string', format: 'email' },
+      },
+    }, fill),
+    tool('get_docket_preview', 'Read the current letter and mailing total in USD cents.', empty, async () => {
+      const workspace = current();
+      const decision = await availability(workspace.currentValues);
+      if (!decision.allowed || workspace.currentValues !== current().currentValues) return { success: false, availability: decision };
+      assertNonFitnessEntity(workspace.currentValues);
+      return { success: true, ...current().getPreview() };
+    }),
+    tool('get_docket_status', 'Check eligibility, required fields, verification and next action.', empty, async () => {
+      const workspace = current();
+      const decision = await availability(workspace.currentValues);
+      return { ...workspace.getStatus(), availability: decision,
+        ...(!decision.allowed ? { nextAction: decision.code } : {}) };
+    }),
+  ];
+}
+
+type Registration = { unregister?: () => void; dispose?: () => void };
+type Context = {
+  registerTool: (tool: ReturnType<typeof createWorkspaceTools>[number], options: {signal: AbortSignal}) => Registration | void;
+  unregisterTool?: (name: string) => void;
+};
+
+export function registerWorkspaceTools(current: () => WorkspaceTools, hosts: unknown[]) {
+  const context = hosts.map(host => (host as { modelContext?: Context }).modelContext)
+    .find(candidate => typeof candidate?.registerTool === 'function');
+  if (!context) return;
+  const controller = new AbortController();
+  const cleanup: Array<() => void> = [];
+  const dispose = () => {
+    controller.abort();
+    for (const release of cleanup.splice(0)) {
+      try { release(); } catch { /* Some implementations unregister on abort. */ }
+    }
   };
+  try {
+    for (const definition of createWorkspaceTools(current, controller.signal)) {
+      const registration = context.registerTool(definition, { signal: controller.signal });
+      if (registration?.unregister) cleanup.push(() => registration.unregister?.());
+      else if (registration?.dispose) cleanup.push(() => registration.dispose?.());
+      else if (context.unregisterTool) cleanup.push(() => context.unregisterTool?.(definition.name));
+    }
+  } catch {
+    dispose();
+  }
+  return dispose;
+}
+
+export function useWebMcpTools(options: WorkspaceTools) {
+  const latest = useRef(options);
+  latest.current = options;
+  useEffect(() => registerWorkspaceTools(() => latest.current, [document, navigator, window]), [options.notice]);
 }

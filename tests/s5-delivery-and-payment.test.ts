@@ -439,22 +439,22 @@ describe('S5 Delivery and Payment Acceptance Gate', () => {
     it('CheckoutModal defines accessible dialog semantics and radiogroup attributes', () => {
       assert.ok(checkoutModalSource.includes('role="dialog"'));
       assert.ok(checkoutModalSource.includes('aria-modal="true"'));
-      assert.ok(checkoutModalSource.includes('aria-labelledby="checkout-modal-title"'));
-      assert.ok(checkoutModalSource.includes('aria-describedby="checkout-modal-desc"'));
+      assert.ok(checkoutModalSource.includes("aria-labelledby={step === 'review' ? 'frozen-review-title' : 'checkout-modal-title'}"));
+      assert.ok(checkoutModalSource.includes("aria-describedby={step === 'review' ? 'frozen-review-desc' : 'checkout-modal-desc'}"));
       assert.ok(checkoutModalSource.includes('role="radiogroup"'));
       assert.ok(checkoutModalSource.includes('aria-label="Choose USPS mailing service"'));
-      assert.ok(checkoutModalSource.includes('role="radio"'));
-      assert.ok(checkoutModalSource.includes('aria-checked='));
+      assert.ok(checkoutModalSource.includes('type="radio"'));
+      assert.ok(checkoutModalSource.includes('checked={isSelected}'));
       assert.ok(checkoutModalSource.includes("e.key === 'Escape'"));
     });
 
-    it('enforces accurate button copy: Continue to payment on Step 1 vs submit order on Step 2', () => {
+    it('enforces accurate button copy: lock for review on Step 1 vs submit order on Step 2', () => {
       assert.ok(
-        checkoutModalSource.includes('Continue to payment — {currentTierMeta.formattedPrice}'),
-        'Step 1 primary button must read "Continue to payment — $X"'
+        checkoutModalSource.includes('Lock and review letter — {currentTierMeta.formattedPrice}'),
+        'Step 1 primary button must read "Lock and review letter — $X"'
       );
       assert.ok(
-        checkoutModalSource.includes('Pay {currentTierMeta.formattedPrice} and submit order'),
+        checkoutModalSource.includes('Pay ${(lockedAttempt.amountCents / 100).toFixed(2)} and submit order'),
         'Step 2 confirm button must describe payment and order submission'
       );
       assert.ok(

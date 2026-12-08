@@ -1,4 +1,5 @@
 'use client';
+import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -14,10 +15,12 @@ import {
   getVerifiedRecipientById,
 } from '@/lib/docket/chooser-routing';
 import { trackFunnelEvent } from '@/lib/telemetry';
+import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
 
 export interface InteractiveHomeWorkbenchProps {
   initialSlug?: string;
+  initialAvailability?: PublicAvailabilityResponse | null;
 }
 
 /**
@@ -35,16 +38,19 @@ const SAMPLE_PREVIEW_VALUES: Record<string, string> = {
   recipientCity: 'Santa Monica',
   recipientState: 'CA',
   recipientZip: '90401',
-  depositAmount: '$2,450.00',
-  balanceRequested: '$2,450.00',
+  depositAmount: '$1,500.00',
+  amountReceivedToDate: '$400.00',
+  balanceRequested: '$1,100.00',
+  basisForRequest: 'My records show a $1,500 deposit and a $400 refund.',
+  responseDays: '10 business days',
   vacatedPremisesAddress: '1420 Ocean Ave, Apt 4B, Santa Monica, CA 90401',
   moveOutDate: 'September 30, 2026',
   propertyState: 'CA',
 };
 
 export function InteractiveHomeWorkbench(props: InteractiveHomeWorkbenchProps) {
-  const availability = useTemplateAvailability();
-  const availableSlugs = useMemo(() => availability.data?.templates.filter(entry => entry.available).map(entry => entry.slug) || [], [availability.data]);
+  const availability = useTemplateAvailability(props.initialAvailability);
+  const availableSlugs = useMemo(() => getPubliclyEligibleSlugs(availability.data), [availability.data]);
   if (availability.loading || availability.error || availableSlugs.length === 0) {
     return <section id="workbench" className="mx-auto max-w-7xl px-4 py-6 text-white">
       <h1 className="text-2xl font-serif font-bold sm:text-3xl">Make it formal. We’ll print and mail it.</h1>
@@ -98,7 +104,7 @@ function AvailableHomeWorkbench({
   const defaultNotice: NoticeTemplateDefinition = useMemo(
     () =>
       ALL_NOTICE_CARTRIDGES.find(
-        (n) => n.slug === 'security-deposit-return-demand-letter'
+        (n) => n.slug === 'security-deposit-accounting-request'
         && availableSlugs.includes(n.slug)
       ) || ALL_NOTICE_CARTRIDGES.find(n => availableSlugs.includes(n.slug))!,
     [availableSlugs]
@@ -127,7 +133,7 @@ function AvailableHomeWorkbench({
    */
   const effectivePreviewValues = useMemo(() => {
     if (!selectedSlug) {
-      return activeNotice.slug === 'security-deposit-return-demand-letter' ? SAMPLE_PREVIEW_VALUES : {};
+      return activeNotice.slug === 'security-deposit-accounting-request' ? SAMPLE_PREVIEW_VALUES : {};
     }
 
     const values: Record<string, string> = {};
@@ -148,11 +154,14 @@ function AvailableHomeWorkbench({
 
   // Interpolated AST document for LivePaperSheet
   const interpolatedDoc = useMemo(() => {
-    return interpolateNotice({
+    const sample = interpolateNotice({
       notice: activeNotice,
       userValues: effectivePreviewValues,
       docketId: 'DS-2026-SPECIMEN-PREVIEW',
+      executionDate: 'December 3, 2026',
     });
+    sample.clerkStamp.timestampUtc = '2026-12-03 12:00:00 UTC';
+    return sample;
   }, [activeNotice, effectivePreviewValues]);
 
   /**
@@ -213,6 +222,9 @@ function AvailableHomeWorkbench({
         </p>
       </div>
 
+      <nav aria-label="Available mailing jobs" className="mb-5 flex flex-wrap gap-2">
+        {availableSlugs.map(slug => { const job = getSendJobByNoticeSlug(slug); return job ? <Link key={slug} href={`/send/${job.jobSlug}`} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-sky-200 hover:border-sky-500">{getNoticeBySlug(slug)?.title}</Link> : null; })}
+      </nav>
       {/* Two-Column Balanced Hero: Chooser (Left) + Shared Preview (Right) */}
       <div className="lg:grid lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Left Column: Focused Letter Chooser */}

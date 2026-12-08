@@ -5,6 +5,8 @@ export const dynamic = 'force-dynamic';
 
 const CORS_HEADERS = {
   'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -48,7 +50,7 @@ export async function GET(
       headers: CORS_HEADERS,
     });
   } catch (err: any) {
-    console.error('Unhandled error in GET /api/docket/stage/[stageId]:', err);
+    console.error('Stage retrieval failed.');
     return NextResponse.json(
       { error: 'We couldn’t retrieve this draft. Please try again.', code: 'INTERNAL_ERROR' },
       { status: 500, headers: CORS_HEADERS }

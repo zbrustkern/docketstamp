@@ -114,3 +114,11 @@ export function evaluateTemplateAvailability(entry: PublicTemplateAvailability, 
   if (property) return property;
   return { allowed: true, code: 'AVAILABLE', message: ALLOWED_MESSAGE, requiredFields: [] };
 }
+
+/** Public discovery cannot assume a residence or property declaration. */
+export function isPublicTemplateEligible(entry: PublicTemplateAvailability): boolean {
+  return entry.available && evaluateTemplateAvailability(entry, {}).allowed;
+}
+export function getPubliclyEligibleSlugs(data: PublicAvailabilityResponse | null | undefined): string[] {
+  return data?.templates.filter(isPublicTemplateEligible).map(entry => entry.slug) ?? [];
+}

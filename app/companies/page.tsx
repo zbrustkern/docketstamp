@@ -1,3 +1,5 @@
+import { getPublicAvailabilityForRequest } from '@/lib/public-template-availability';
+export const dynamic = 'force-dynamic';
 import type { Metadata } from 'next';
 import { CompanyDirectoryClient } from '@/src/components/docket/CompanyDirectoryClient';
 import { publicShareMetadata } from '@/src/lib/docket/share-metadata';
@@ -9,6 +11,6 @@ export const metadata: Metadata = publicShareMetadata({
   path: '/companies',
 });
 
-export default function CompaniesPage() {
-  return <CompanyDirectoryClient />;
+export default async function CompaniesPage() {
+  return <CompanyDirectoryClient initialAvailability={await getPublicAvailabilityForRequest()} />;
 }

@@ -1,3 +1,5 @@
+import { getPublicAvailabilityForRequest } from '@/lib/public-template-availability';
+export const dynamic = 'force-dynamic';
 import type { Metadata } from 'next';
 import { LetterLibraryClient } from '@/src/components/docket/LetterLibraryClient';
 
@@ -7,6 +9,6 @@ export const metadata: Metadata = {
   alternates: { canonical: '/letters' },
 };
 
-export default function LettersPage() {
-  return <LetterLibraryClient />;
+export default async function LettersPage() {
+  return <LetterLibraryClient initialAvailability={await getPublicAvailabilityForRequest()} />;
 }
