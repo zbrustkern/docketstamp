@@ -23,7 +23,7 @@ import {
 import { getNoticeBySlug } from '@/lib/docket/notices';
 import { supportedDraftFields } from '@/lib/docket/renderer/notice-preview';
 import { getVerifiedRecipientById } from '@/lib/docket/data/verified-recipients';
-import { resolveHydratedStageId, sanitizeWorkflowLocation } from '@/lib/docket/workflow-history';
+import { resolveHydratedStageId, sanitizeWorkflowLocation, stagePolicyKey } from '@/lib/docket/workflow-history';
 import { getStateStatute } from '@/lib/docket/data/state-statutes';
 import { getGuidedFieldsInVisualOrder } from '@/components/docket/address-intake';
 
@@ -250,6 +250,7 @@ export function useAgentHydration({
   // Fetch server-staged draft when activeStageId is present
   useEffect(() => {
     if (!activeStageId) {
+      fetchedStageIdRef.current = null;
       setServerStageData(null);
       setIsLoadingStage(false);
       setStageError(null);
@@ -257,13 +258,13 @@ export function useAgentHydration({
     }
 
     // Avoid duplicate fetching if already fetched and no error
-    const fetchKey = `${activeStageId}:${currentValues.consumerResidenceState || ''}:${currentValues.propertyState || ''}`;
+    const fetchKey = stagePolicyKey(activeStageId, notice.slug, currentValues);
     if (fetchedStageIdRef.current === fetchKey && !stageError) {
       return;
     }
 
     let isMounted = true;
-    fetchedStageIdRef.current = fetchKey;
+    fetchedStageIdRef.current = null;
     setRetainedStageId(activeStageId);
     setIsLoadingStage(true);
     setStageError(null);
@@ -341,6 +342,10 @@ export function useAgentHydration({
           }
         }
 
+        // The server already checked the returned residence/property pair. Applying
+        // those saved fields must not interrupt the next edit with a second load.
+        // A changed declaration, retry, different job or different link still fetches.
+        fetchedStageIdRef.current = stagePolicyKey(activeStageId!, notice.slug, payload.policyNexus || {});
         setServerStageData({
           stageId: activeStageId!,
           fieldValues,
@@ -361,7 +366,6 @@ export function useAgentHydration({
 
     return () => {
       isMounted = false;
-      if (fetchedStageIdRef.current === fetchKey) fetchedStageIdRef.current = null;
     };
   }, [activeStageId, notice, fetchCount, currentValues.consumerResidenceState, currentValues.propertyState]);
 

@@ -14,6 +14,11 @@ export function resolveHydratedStageId(queryStageId: string | null, retainedStag
   return dismissed ? null : queryStageId || retainedStageId;
 }
 
+// For the mounted workspace only. Never emit this bearer-bearing key to history or telemetry.
+export function stagePolicyKey(stageId: string, slug: string, values: { consumerResidenceState?: string; propertyState?: string }): string {
+  return JSON.stringify([stageId, slug, values.consumerResidenceState || '', values.propertyState || '']);
+}
+
 export function workflowHistoryState(step: WorkspaceWorkflowStep): Record<string, unknown> {
   return { [HISTORY_MARKER]: step };
 }

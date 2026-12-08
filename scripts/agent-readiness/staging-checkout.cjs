@@ -39,6 +39,10 @@ async function run(browser, job, width, corporate) {
       }
       return route.continue();
     });
+    result.stageReads = 0;
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/docket/stage/')) result.stageReads++;
+    });
     page.on('pageerror', () => result.pageErrors++);
     await page.addInitScript(() => {
       window.qaTools = {};
@@ -99,7 +103,9 @@ async function run(browser, job, width, corporate) {
       } finally { await resumed.close(); }
     }
     next('sign');
-    assert((await call('fill_docket_fields', { receiptEmail: email })).success);
+    const receipt = await call('fill_docket_fields', { receiptEmail: email });
+    assert(receipt.success);
+    if (!corporate) assert.equal(result.stageReads, 1);
     await page.locator('[name=signerName]').fill(fields.senderFullName);
     await page.locator('[name=affirmation]').check();
     await page.getByRole('button', { name: /Adopt & Sign Letter/i }).click();

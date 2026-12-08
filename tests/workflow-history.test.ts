@@ -8,6 +8,7 @@ import {
   safeWorkflowUrl,
   writeWorkflowHistory,
   resolveHydratedStageId,
+  stagePolicyKey,
 } from '../src/lib/docket/workflow-history';
 
 test('workflow history encodes only a meaningful step and rejects unrelated history state', () => {
@@ -54,4 +55,16 @@ test('workflow URL retains safe routing context, strips prefill PII and stage to
     if (priorWindow === undefined) delete (globalThis as any).window;
     else Object.defineProperty(globalThis, 'window', { configurable: true, value: priorWindow });
   }
+});
+
+test('a staged policy decision covers only its own saved declarations, job and link', () => {
+  const saved = { consumerResidenceState: 'TX', propertyState: 'TX' };
+  const key = stagePolicyKey('first', 'deposit', saved);
+  const hydrated = { ...saved, senderCity: 'Austin' };
+  assert.equal(stagePolicyKey('first', 'deposit', hydrated), key);
+  for (const changes of [{ consumerResidenceState: 'IL' }, { propertyState: 'NY' }, { propertyState: '' }]) {
+    assert.notEqual(stagePolicyKey('first', 'deposit', { ...saved, ...changes }), key);
+  }
+  assert.notEqual(stagePolicyKey('other', 'deposit', saved), key);
+  assert.notEqual(stagePolicyKey('first', 'repair', saved), key);
 });
