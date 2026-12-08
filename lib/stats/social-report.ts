@@ -1,4 +1,5 @@
-import { SocialSchema, template, templateFor } from './social-touch';
+import { orderMailTier } from '../admin-console/finance/mail-tier';
+import { publicLabel, SocialSchema, template, templateFor } from './social-touch';
 
 export const timezone = 'America/Chicago';
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short' });
@@ -22,31 +23,21 @@ export type RecordData = Record<string, any>;
 export type Evidence = {
   events: RecordData[]; facts: RecordData[]; free: RecordData[];
   orders: Map<string, RecordData>; overrides: Map<string,string>;
-  reconciledThrough: string | null;
+  reconciledThrough: string | null; financialFailure?: boolean;
 };
 export type Reader = { reliableSince?: string; campaigns?: string[]; placements?: string[] };
 const tierNames = ['first_class','certified','certified_return_receipt'] as const;
 
-// URL parameters are attacker-controlled. Only publish known marketing vocabulary or
-// operator-approved codes. Newly approved placements can be reported retroactively.
-const vocabulary = new Set(('bio link profile links deposit security landlord tenant rent rental renter move out repair notice ' +
-  'letter debt credit dispute cancellation refund privacy data arbitration opt request demand post reel carousel story ' +
-  'stories feed video static image launch home letters companies facebook instagram fb ig organic paid social meta ad ads ' +
-  'test pinned page button cta comment group caption highlight highlights december dec').split(' '));
-function placement(code: string | null, reader: Reader) {
-  if (!code || reader.placements?.includes(code)) return code;
-  return code.split(/[-_]/).every(word => vocabulary.has(word) || /^\d{1,4}$/.test(word)) ? code : 'other';
-}
 function dimensions(record: RecordData, reader: Reader) {
   const parsed = SocialSchema.safeParse(record.acquisitionV2?.currentSession?.social);
   const link = parsed.success ? parsed.data : null;
   const tag = link?.state === 'tagged' ? link : null;
-  const campaign = tag?.campaign;
+
   return {
     bucket: tag ? 'campaign' : link?.state ?? 'unknown',
     utm_source: tag?.source ?? null, utm_medium: tag?.medium ?? null,
-    utm_campaign: !campaign ? null : campaign === 'docketstamp_launch' || reader.campaigns?.includes(campaign) ? campaign : 'other',
-    utm_content: placement(tag?.content ?? null, reader),
+    utm_campaign: publicLabel(tag?.campaign ?? null, reader.campaigns),
+    utm_content: publicLabel(tag?.content ?? null, reader.placements),
     landing_page: link?.landing ?? null,
     template_slug: template(record.noticeType ?? record.noticeId) ?? (link ? templateFor(link.landing) : null),
   };
@@ -66,13 +57,26 @@ function coverage(range: Range, cutoff: number) {
 
 export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string) {
   const cutoff = Date.parse(reader.reliableSince || '');
+  const problems = { invalid_money: 0, ambiguous_capture: 0, unverified_classification: 0,
+    adjustment_mismatch: 0, free_authority_mismatch: 0, source_unavailable: Number(!!evidence.financialFailure) };
+  const redacted = { conflicting_tags: 0, unknown_source: 0, unknown_medium: 0, campaign: 0, content: 0 };
+  function diagnose(record: RecordData, dims: ReturnType<typeof dimensions>) {
+    if (dims.bucket !== 'campaign') return;
+    if (record.acquisitionV2?.currentSession?.social?.conflict === true) redacted.conflicting_tags++;
+    if (dims.utm_source === 'unknown') redacted.unknown_source++;
+    if (dims.utm_medium === 'unknown') redacted.unknown_medium++;
+    if (dims.utm_campaign === 'other') redacted.campaign++;
+    if (dims.utm_content === 'other') redacted.content++;
+  }
+  const firstRows = new Map<string, ReturnType<typeof emptyRow>>();
   const rows = new Map<string, ReturnType<typeof emptyRow>>();
-  function row(at: string, record: RecordData) {
+  function row(at: string, record: RecordData, target = rows) {
     const dims = dimensions(record, reader);
+    if (target === rows) diagnose(record, dims);
     const date = day.format(Date.parse(at));
     const key = JSON.stringify([date, dims]);
-    const item = rows.get(key) ?? emptyRow(date, dims);
-    rows.set(key, item);
+    const item = target.get(key) ?? emptyRow(date, dims);
+    target.set(key, item);
     return item;
   }
   const inWindow = (s: string) => Date.parse(s) >= range.start && Date.parse(s) < range.end;
@@ -90,10 +94,15 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     row(e.occurredAt, e)[metric]++;
   }
   const money = new Map<string,Map<string,RecordData>>();
+  const invalid = new Set<string>();
   for (const f of evidence.facts) {
     if (f.environment !== environment || f.verification !== 'verified' || f.provider !== 'stripe' ||
       !['capture','refund','dispute_debit','dispute_reversal'].includes(f.kind)) continue;
-    if (!f.orderId || !f.factId || f.currency !== 'USD' || !Number.isSafeInteger(f.amountMinor) || f.amountMinor <= 0) throw Error('invalid money');
+    if (!f.orderId || !f.factId || f.currency !== 'USD' || !Number.isSafeInteger(f.amountMinor) || f.amountMinor <= 0) {
+      problems.invalid_money++;
+      invalid.add(f.orderId);
+      continue;
+    }
     if (!money.has(f.orderId)) money.set(f.orderId,new Map());
     money.get(f.orderId)!.set(f.factId,f);
   }
@@ -101,51 +110,80 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
   for (const [id, records] of money) {
     const facts = [...records.values()];
     const captures = facts.filter(f => f.kind === 'capture');
-    if (!captures.some(f => inWindow(f.effectiveAt))) continue;
-    const order = evidence.orders.get(id);
-    if (!order || order.environment && order.environment !== environment || captures.length !== 1) throw Error('ambiguous capture');
-    const f = captures[0];
+    if (!captures.some(f => inWindow(f.effectiveAt)) || invalid.has(id)) continue;
     counted.add(id);
-    const item = row(f.effectiveAt, order);
+    const order = evidence.orders.get(id);
+    if (!order || order.environment && order.environment !== environment || captures.length !== 1) {
+      problems.ambiguous_capture++;
+      continue;
+    }
+    const f = captures[0];
     const kind = evidence.overrides.get(id) ?? f.classification?.primary;
     if (order.isTest || order.isFounderTest || environment !== 'production' || ['test','mock'].includes(f.providerMode) ||
-        ['automated_test','employee','founder'].includes(kind)) { item.excluded_test++; continue; }
-    if (order.isComp || ['comp','free_promo'].includes(kind)) { item.excluded_free++; continue; }
-    const tier = tierNames.find(t => t.toUpperCase() === order.serviceLevel);
-    if (kind !== 'customer' || f.providerMode !== 'live' || !tier || order.paymentFactId && order.paymentFactId !== f.factId)
-      throw Error('unverified classification');
+        ['automated_test','employee','founder'].includes(kind)) { row(f.effectiveAt,order).excluded_test++; continue; }
+    if (order.isComp || ['comp','free_promo'].includes(kind)) { row(f.effectiveAt,order).excluded_free++; continue; }
+    const tier = orderMailTier(order);
+    if (kind !== 'customer' || f.providerMode !== 'live' || !tier || order.paymentFactId && order.paymentFactId !== f.factId) {
+      problems.unverified_classification++;
+      continue;
+    }
     let refunds = 0, disputes = 0;
     for (const adj of facts) {
-      if (adj.providerMode !== f.providerMode || adj.providerAccountId !== f.providerAccountId) throw Error('payment mismatch');
       if (adj.kind === 'refund') refunds += adj.amountMinor;
       if (adj.kind === 'dispute_debit') disputes += adj.amountMinor;
       if (adj.kind === 'dispute_reversal') disputes -= adj.amountMinor;
     }
-    if (disputes < 0 || refunds + disputes > f.amountMinor) throw Error('adjustment mismatch');
-    if (refunds) item.refunds++;
-    if (refunds < f.amountMinor) { item.paid_mailings++; item.paid_by_tier[tier]++; }
-    // Keep integer cents until the final projection, including later adjustments to this capture.
-    item.revenue_usd += f.amountMinor - refunds - disputes;
-    item.refund_usd += refunds;
+    if (facts.some(a => a.providerMode !== f.providerMode || a.providerAccountId !== f.providerAccountId) ||
+        disputes < 0 || refunds + disputes > f.amountMinor) {
+      problems.adjustment_mismatch++;
+      continue;
+    }
+    const targets = [row(f.effectiveAt,order)];
+    const first = order.acquisitionV2?.firstObserved;
+    const age = Date.parse(f.effectiveAt) - Date.parse(first?.observedAt);
+    const firstTag = SocialSchema.safeParse(first?.social);
+    // Independent diagnostic only. Never add these figures to the current-session rows.
+    if (firstTag.success && firstTag.data.state === 'tagged' && firstTag.data.source !== 'unknown' &&
+        firstTag.data.medium !== 'unknown' && age >= 0 && age < 30 * DAY) {
+      targets.push(row(f.effectiveAt,{ noticeType: order.noticeType, acquisitionV2: { currentSession: first } }, firstRows));
+    }
+    for (const item of targets) {
+      if (refunds) item.refunds++;
+      if (refunds < f.amountMinor) { item.paid_mailings++; item.paid_by_tier[tier]++; }
+      item.revenue_usd += f.amountMinor - refunds - disputes;
+      item.refund_usd += refunds;
+    }
   }
   for (const auth of evidence.free) {
     if (!inWindow(auth.authorizedAt) || auth.environment !== environment || counted.has(auth.orderId)) continue;
     const order = evidence.orders.get(auth.orderId);
     if (!order || order.environment && order.environment !== environment || auth.payableAmountMinor !== 0 ||
-      !['promo','comp'].includes(auth.kind) || order.freeAuthorizationFactId !== auth.authorizationId) throw Error('free authority mismatch');
+      !['promo','comp'].includes(auth.kind) || !auth.authorizationId || order.freeAuthorizationFactId !== auth.authorizationId) {
+      problems.free_authority_mismatch++;
+      continue;
+    }
     counted.add(auth.orderId);
     row(auth.authorizedAt, order).excluded_free++;
   }
   const status = coverage(range, cutoff);
-  return { since: range.since, until: range.until, timezone, environment, attribution_model: 'current_session',
-    coverage: { sessions: status, draft_starts: status, checkout_starts: status, orders: status,
-      payments_reconciled_through: evidence.reconciledThrough },
-    rows: [...rows.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([,r]) => {
+  const incomplete = Object.values(problems).some(Boolean);
+  function project(source: typeof rows) {
+    return [...source.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([,r]) => {
       const known = midnight(Date.parse(r.day)) >= cutoff;
       const count = (n: number) => n || known ? n : null;
+      const financial = (n: number) => n || (known && !incomplete) ? n : null;
       return { ...r, sessions: count(r.sessions), draft_starts: count(r.draft_starts), checkout_starts: count(r.checkout_starts),
-        paid_mailings: count(r.paid_mailings), revenue_usd: count(r.revenue_usd / 100), refund_usd: count(r.refund_usd / 100),
-        refunds: count(r.refunds), excluded_test: count(r.excluded_test), excluded_free: count(r.excluded_free),
-        paid_by_tier: Object.fromEntries(tierNames.map(t => [t, count(r.paid_by_tier[t])])) };
-    }) };
+        paid_mailings: financial(r.paid_mailings), revenue_usd: financial(r.revenue_usd / 100), refund_usd: financial(r.refund_usd / 100),
+        refunds: financial(r.refunds), excluded_test: financial(r.excluded_test), excluded_free: financial(r.excluded_free),
+        paid_by_tier: Object.fromEntries(tierNames.map(t => [t, financial(r.paid_by_tier[t])])) };
+    });
+  }
+  return { since: range.since, until: range.until, timezone, environment, attribution_model: 'current_session',
+    coverage: { sessions: status, draft_starts: status, checkout_starts: status,
+      orders: { ...status, status: incomplete ? (evidence.financialFailure ? 'unavailable' : 'partial') : status.status,
+        issues: problems }, tag_issues: redacted, payments_reconciled_through: evidence.reconciledThrough },
+    rows: project(rows),
+    first_touch_comparison: { model: 'first_observed_social_30d', additive: false,
+      rows: project(firstRows).map(({sessions, draft_starts, checkout_starts, excluded_free, excluded_test, ...paid}) => paid) },
+  };
 }

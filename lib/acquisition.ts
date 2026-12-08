@@ -1,4 +1,4 @@
-import { SocialSchema, socialTouch } from './stats/social-touch';
+import { SocialSchema, socialTouch, socialSource, isPaidSocial } from './stats/social-touch';
 import { z } from 'zod';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
@@ -17,7 +17,7 @@ export const AcquisitionTouchSchema = z.object({
   social: SocialSchema.optional(),
   touchId: id, sessionId: id, observedAt: instant,
   source: z.enum(['google', 'bing', 'meta', 'instagram', 'direct', 'referral', 'unknown']),
-  medium: z.enum(['cpc', 'organic', 'social', 'referral', 'none', 'unknown']),
+  medium: z.enum(['cpc', 'organic', 'social', 'paid_social', 'referral', 'none', 'unknown']),
   campaignId: z.literal(PILOT_CAMPAIGN).optional(),
   platformCampaignId: z.literal('24457739017').optional(),
   creativeId: z.string().regex(/^\d{1,24}$/).optional(),
@@ -49,11 +49,13 @@ export function acquisitionSurface(path: string): AcquisitionTouch['entrySurface
 /** Only the reviewed pilot label is accepted. Unknown labels are never stored as free text. */
 export function observeAcquisition(input: { path?: string; search: string; referrer?: string; origin: string; sessionId: string; surface: AcquisitionTouch['entrySurface']; now: number; touchId: string; restricted?: boolean }) {
   const params = new URLSearchParams(input.search);
+  const social = socialTouch(input.path, params);
   const issues: AcquisitionTouch['issues'] = [];
   const get = (key: string) => {
     const values = params.getAll(key);
     if (values.length > 1) { issues.push('conflicting_parameters'); return undefined; }
-    const value = values[0];
+    const value = key.startsWith('utm_') ? values[0]?.trim() : values[0];
+    if (value === '' && ['utm_campaign','utm_content'].includes(key)) return undefined;
     if (value !== undefined && (!value || value.length > 255 || !/^[A-Za-z0-9_.~-]+$/.test(value))) { issues.push('invalid_parameters'); return undefined; }
     return value;
   };
@@ -66,7 +68,7 @@ export function observeAcquisition(input: { path?: string; search: string; refer
   let source: AcquisitionTouch['source'] = 'unknown', medium: AcquisitionTouch['medium'] = 'unknown';
   let evidence: AcquisitionTouch['evidence'] = 'unknown';
   const hasParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'gbraid', 'wbraid'].some(key => params.has(key));
-  const normalizedSource = rawSource?.toLowerCase();
+  const normalizedSource = socialSource(rawSource) || rawSource?.toLowerCase();
   const normalizedMedium = rawMedium?.toLowerCase();
   if (hasParams) {
     source = normalizedSource === 'google' || normalizedSource === 'bing' || normalizedSource === 'meta'
@@ -76,13 +78,14 @@ export function observeAcquisition(input: { path?: string; search: string; refer
         : normalizedSource === 'facebook' || normalizedSource === 'fb'
           ? 'meta'
           : rawClicks.length ? 'google' : 'unknown';
-    medium = normalizedMedium === 'cpc' || normalizedMedium === 'organic' || normalizedMedium === 'social' || normalizedMedium === 'referral'
+    medium = socialSource(normalizedSource) && isPaidSocial(normalizedMedium) ? 'paid_social'
+      : normalizedMedium === 'cpc' || normalizedMedium === 'organic' || normalizedMedium === 'social' || normalizedMedium === 'referral'
       ? normalizedMedium
       : normalizedMedium === 'organic_social' || normalizedMedium === 'bio' || normalizedMedium === 'social_bio' || normalizedMedium === 'profile'
         ? 'social'
         : rawClicks.length ? 'cpc' : 'unknown';
     evidence = rawSource || campaign ? 'campaign_parameters' : rawClicks.length ? 'click_identifier' : 'unknown';
-    if (campaign && campaign !== PILOT_CAMPAIGN) issues.push('campaign_unrecognized');
+    if (campaign && campaign !== PILOT_CAMPAIGN && !socialSource(normalizedSource)) issues.push('campaign_unrecognized');
     if (medium === 'cpc' && !campaign) issues.push('campaign_missing');
     if (source === 'unknown' || medium === 'unknown' || (rawClicks.length && (source !== 'google' || medium !== 'cpc'))) issues.push('conflicting_parameters');
   } else if (input.referrer) {
@@ -99,12 +102,17 @@ export function observeAcquisition(input: { path?: string; search: string; refer
     } catch { issues.push('invalid_parameters'); }
   } else { source = 'direct'; medium = 'none'; evidence = 'no_referrer'; }
   if (issues.includes('conflicting_parameters') || issues.includes('invalid_parameters')) { source = 'unknown'; medium = 'unknown'; }
+  if (social?.state === 'tagged' && !rawClicks.length && social.source !== 'unknown' &&
+      (isPaidSocial(social.medium) || ['social','organic_social'].includes(social.medium))) {
+    source = social.source === 'facebook' ? 'meta' : social.source;
+    medium = isPaidSocial(social.medium) ? 'paid_social' : 'social';
+  }
   const knownCampaign = source === 'google' && medium === 'cpc' && campaign === PILOT_CAMPAIGN;
   const touch: AcquisitionTouch = {
-    social: socialTouch(input.path, params),
+    social,
     touchId: input.touchId, sessionId: input.sessionId, observedAt: new Date(input.now).toISOString(), source, medium,
     ...(knownCampaign ? { campaignId: PILOT_CAMPAIGN, platformCampaignId: '24457739017' as const } : {}),
-    ...(creative && /^\d{1,24}$/.test(creative) ? { creativeId: creative } : {}),
+    ...(knownCampaign && creative && /^\d{1,24}$/.test(creative) ? { creativeId: creative } : {}),
     entrySurface: input.surface, evidence, issues: [...new Set(issues)],
     clicks: rawClicks.map(({type,value,expiresAt}) => ({type,digest:clickDigest(value),expiresAt})),
   };
@@ -146,5 +154,6 @@ export function sanitizeRawClicks(raw: unknown, snapshot: AcquisitionSnapshot, n
 
 export function acquisitionKey(touch?: Pick<AcquisitionTouch, 'source' | 'medium' | 'campaignId'> | null): string {
   if (!touch || touch.source === 'unknown') return 'unknown';
+  if (touch.medium === 'paid_social' && (touch.source === 'instagram' || touch.source === 'meta')) return touch.source + ':paid_social';
   return touch.campaignId ? `${touch.source}:${touch.medium}:${touch.campaignId}` : touch.medium === 'cpc' ? `${touch.source}:cpc:unknown` : touch.source;
 }

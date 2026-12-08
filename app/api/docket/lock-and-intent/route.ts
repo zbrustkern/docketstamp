@@ -1,5 +1,6 @@
 import { freezeMailingAddress, persistedFrozenReview } from '@/lib/docket/frozen-review-server';
 import { computeFrozenReviewHash } from '@/lib/docket/frozen-review';
+import { publicLabel } from '@/lib/stats/social-touch';
 import { sanitizeAcquisition, sanitizeRawClicks } from '@/lib/acquisition';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -580,8 +581,8 @@ export async function POST(req: NextRequest) {
         entrySource: cleanEntrySource,
         utmSource: tagged?.source ?? acquisition.currentSession?.source,
         utmMedium: tagged?.medium ?? acquisition.currentSession?.medium,
-        utmCampaign: tagged?.campaign ?? acquisition.currentSession?.campaignId,
-        utmContent: tagged?.content ?? undefined,
+        utmCampaign: publicLabel(tagged?.campaign ?? null) ?? acquisition.currentSession?.campaignId,
+        utmContent: publicLabel(tagged?.content ?? null) ?? undefined,
         // The request body is never authority to transmit to an advertising provider.
         marketingConsent: measurementPermitted,
       },

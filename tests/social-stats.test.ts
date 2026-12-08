@@ -26,8 +26,8 @@ test('public paths match the registry, reject private values, and preserve paid 
   for (const p of ['/','/companies','/letters',path,'/notices/security-deposit-accounting-request'])
     assert.equal(socialTouch(p,new URLSearchParams())?.landing,p);
   assert.equal(socialTouch('/send/private-address',new URLSearchParams()),undefined);
-  assert.equal(tag('first@example.com')?.state,'other');
-  assert.equal(tag('ord_12345678')?.state,'other');
+  assert.deepEqual(tag('first@example.com'),tag('other'));
+  assert.deepEqual(tag('ord_12345678'),tag('other'));
   assert.deepEqual(tag('deposit_reel','paid_social'),{state:'tagged',source:'facebook',medium:'paid_social',content:'deposit_reel',campaign:'docketstamp_launch',landing:path});
 });
 test('Chicago bounds include exactly one local day even across DST', () => {
@@ -83,4 +83,128 @@ test('only the enabled bearer digest works, revocation is immediate and errors a
   assert.equal(res.status,200); assert.match(res.headers.get('cache-control')!,/no-store/);
   reader.enabled=false;
   assert.equal((await handle(req())).status,401); assert.equal(reads,1);
+});
+
+import { acquisitionKey, observeAcquisition, sanitizeAcquisition } from '../lib/acquisition';
+import { publicLabel } from '../lib/stats/social-touch';
+
+test('Meta publishers can mix case, aliases, versions, calendar dates and optional tags', () => {
+  for (const [src,med,campaign,content] of [
+    [' Instagram ',' Organic_Social ','docketstamp_launch','Bio_Deposit'],
+    ['fb','paid_social','ds_meta_deposit_01','deposit_reel_20261208'],
+    ['ig','organic_social','launch_2026-12-08','re_deposit'],
+    ['meta','ppc','ds_meta_jan','deposit_hook_v2_cta1'],
+    ['fb','paid','ds_meta_broad','creator_ugc_short_february_v1'],
+    ['fb','meta_ads','ds_meta_retargeting',''],
+    ['ig','paid_meta','docketstamp_launch','deposit_20240229'],
+    ['ig','social_paid','ds_meta_01','re_deposit'],
+    ['ig','cpc','ds_meta_01','re_deposit'],
+  ]) {
+    const search = new URLSearchParams({utm_source:src,utm_medium:med,utm_campaign:campaign,utm_content:content}).toString();
+    const now = Date.now();
+    const touch = observeAcquisition({search,path,origin:'https://docketstamp.com',surface:'send_landing',sessionId:'s',touchId:'t',now}).touch!;
+    const current = sanitizeAcquisition({schemaVersion:2,firstObserved:touch,currentSession:touch,persistence:'persistent',missingReasons:[]},'s',now).currentSession!;
+    const ig = src === 'ig' || src.includes('Instagram');
+    const organic = med.trim().toLowerCase()==='organic_social';
+    assert.equal(acquisitionKey(current),(ig?'instagram':'meta')+(organic?'':':paid_social'));
+    assert.deepEqual(current.social,{state:'tagged',landing:path,source:ig?'instagram':src==='meta'?'meta':'facebook',
+      medium:med.trim().toLowerCase(),campaign,content:content.toLowerCase()||null});
+  }
+});
+test('bad or conflicting labels retain safely grouped funnel totals and never echo rejected text', () => {
+  const e = evidence();
+  const rejected = ['ds_2026_123456','deposit_20260229','jane_doe','person@example.org','212-555-1234','https://example.org','pi_abcdef','order_0001'];
+  for (const s of rejected) {
+    const t = tag(s);
+    assert(!JSON.stringify(t).includes(s));
+    for (const eventName of ['entry_viewed','draft_edit_started','checkout_viewed'])
+      e.events.push({...event,eventName,...acq(t),sessionId:s});
+  }
+  const clash = socialTouch(path,new URLSearchParams('utm_source=ig&utm_source=fb&utm_medium=paid_social&utm_medium=organic_social'));
+  e.events.push({...event,...acq(clash),eventName:'entry_viewed'});
+  const result = socialReport(dec,e,config,environment);
+  const r = result.rows.find(r=>r.utm_content==='other')!;
+  assert.deepEqual([r.sessions,r.draft_starts,r.checkout_starts],[8,8,8]);
+  assert.equal(result.coverage.tag_issues.content,24);
+  assert.equal(result.coverage.tag_issues.conflicting_tags,1);
+  assert.equal(result.rows.find(r=>r.utm_source==='unknown')?.utm_medium,'unknown');
+  for(const s of rejected) assert(!JSON.stringify(result).includes(s));
+  const t = tag('bespoke_creative');
+  assert(t?.state==='tagged');
+  assert.equal(publicLabel(t.content),'other');
+  assert.equal(publicLabel(t.content,['bespoke_creative']),'bespoke_creative');
+});
+test('directory total is one visit, one edit and one checkout across template rows', () => {
+  const e = evidence();
+  const t = socialTouch('/letters',new URLSearchParams('utm_source=ig&utm_medium=organic_social&utm_content=bio'));
+  for(const eventName of ['entry_viewed','draft_edit_started','checkout_viewed'])
+    e.events.push({...event,...acq(t),eventName,noticeId:eventName==='entry_viewed'?undefined:jobs['security-deposit-letter']});
+  const {rows} = socialReport(dec,e,config,environment);
+  assert.equal(rows.length,2);
+  for(const k of ['sessions','draft_starts','checkout_starts'] as const) assert.equal(rows.reduce((n,r)=>n+Number(r[k]),0),1);
+});
+test('stale or missing first touches stay out of the comparison and current attribution never changes', () => {
+  for(const current of [tag('deposit_reel','paid_social'),{state:'no_utm' as const,landing:'/'}]) {
+    for(const days of [1,30,null]) {
+      const e = evidence();
+      const firstObserved = days && {social:tag('bio'),observedAt:new Date(Date.parse(at)-days*86400000).toISOString()};
+      e.orders.set('one',{serviceLevel:'FIRST-CLASS',acquisitionV2:{firstObserved,currentSession:{social:current}}});
+      e.facts.push({...capture,orderId:'one',factId:'capture'});
+      const result=socialReport(dec,e,config,environment);
+      assert.equal(result.rows[0].bucket,current?.state==='tagged'?'campaign':'no_utm');
+      assert.equal(result.rows[0].paid_by_tier.first_class,1);
+      assert.equal(result.first_touch_comparison.rows.length,days===1?1:0);
+      assert.equal(result.first_touch_comparison.additive,false);
+    }
+  }
+});
+test('ambiguous orders cannot hide valid captures, refunds, disputes or visits', () => {
+  const e = evidence();
+  e.events.push({...event,eventName:'entry_viewed'});
+  for (const id of ['ok','missing','bad','unknown','duplicate','invalid']) {
+    if(id!=='missing') e.orders.set(id,{...acq(),serviceLevel:'FIRST_CLASS'});
+    e.facts.push({...capture,orderId:id,factId:id});
+  }
+  e.overrides.set('unknown','unresolved');
+  e.facts.push({...capture,orderId:'duplicate',factId:'second'},
+    {...capture,orderId:'bad',factId:'excess',kind:'refund',amountMinor:3000},
+    {...capture,orderId:'invalid',factId:'invalid-amount',kind:'refund',amountMinor:-1},
+    {...capture,orderId:'ok',factId:'debit',kind:'dispute_debit',amountMinor:500},
+    {...capture,orderId:'ok',factId:'reversal',kind:'dispute_reversal',amountMinor:100});
+  const result=socialReport(dec,e,config,environment);
+  assert.equal(result.coverage.orders.status,'partial');
+  assert.deepEqual([result.rows[0].sessions,result.rows[0].paid_mailings,result.rows[0].revenue_usd],[1,1,15.95]);
+  assert.equal(Object.values(result.coverage.orders.issues).reduce((a,b)=>a+b,0),5);
+  const unavailable=socialReport(dec,{...evidence(),events:e.events,financialFailure:true},config,environment);
+  assert.equal(unavailable.rows[0].paid_mailings,null);
+  assert.equal(unavailable.coverage.orders.status,'unavailable');
+});
+test('missing indexes and unavailable databases log only fixed diagnostics',async t=>{
+  const key=randomBytes(32).toString('base64url');
+  const log=t.mock.method(console,'error',()=>{});
+  for(const code of [9,14]) {
+    const handler=socialHandler(environment,async()=>({enabled:true,keySha256:createHash('sha256').update(key).digest('hex')}),
+      async()=>{throw Object.assign(new Error('person@example.com '+key),{code})});
+    const res=await handler(new Request('https://example.org/?since=2026-12-01&until=2026-12-31',{headers:{Authorization:'Bearer '+key}}));
+    assert.equal(res.status,503);
+    assert.deepEqual(await res.json(),{error:'report_unavailable'});
+  }
+  const output=JSON.stringify(log.mock.calls.map(c=>c.arguments));
+  assert(!output.includes(key) && !output.includes('@'));
+  assert.match(output,/query_precondition/);assert.match(output,/database_unavailable/);
+});
+test('pagination crosses prior volume limits and fails closed at its budget',async()=>{
+  const { readPages, ReadLimit }=await import('../lib/stats/social-source');
+  for (const total of [3001,20001,60001]) {
+    let offset=0, limit=0;
+    const q={orderBy(){return this},select(){return this},limit(n:number){limit=n;return this},
+      startAfter(d:{i:number}){offset=d.i+1;return this},async get(){
+        const size=Math.min(limit,total-offset);
+        return {size,docs:Array.from({length:size},(_,i)=>({i:i+offset,data:()=>({at:at})}))};
+      }};
+    const data=await readPages(q as any,['at'],{left:total,deadline:Date.now()+5000});
+    assert.equal(data.length,total);
+    offset=0;
+    await assert.rejects(readPages(q as any,['at'],{left:1000,deadline:Date.now()+5000}),ReadLimit);
+  }
 });
