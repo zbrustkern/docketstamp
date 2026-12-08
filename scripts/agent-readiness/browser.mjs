@@ -16,8 +16,47 @@ export const JOBS = [
   ['data-deletion-request-letter', 'personal-data-deletion-request'],
 ];
 const TIERS = { first_class: 1295, certified: 1995, certified_return_receipt: 2795 };
-const assert = (ok, message) => { if (!ok) throw new Error(message); };
+const assertionErrors = new WeakSet();
+const FAILURE_CODES = new Map([
+  ['Non-success HTML response', 'HTTP_FAILURE'], ['Journey entry failed', 'HTTP_FAILURE'],
+  ['Frozen text parity failure', 'FROZEN_BODY_MISMATCH'], ['Frozen address mismatch', 'FROZEN_ADDRESS_MISMATCH'],
+  ['Frozen address not visible', 'FROZEN_ADDRESS_HIDDEN'], ['Wrong selected tier/amount', 'QUOTE_MISMATCH'],
+  ['Site challenge encountered', 'SITE_CHALLENGE'], ['Payment form not ready', 'STRIPE_NOT_READY'],
+  ['Stripe Link not visibly available', 'LINK_NOT_VISIBLE'], ['Invalid frozen response', 'INVALID_LOCK'],
+  ['No frozen lock observed', 'LOCK_NOT_OBSERVED'], ['Transition reached 10 seconds', 'TRANSITION_TOO_SLOW'],
+  ['HTML transition reached 10 seconds', 'TRANSITION_TOO_SLOW'], ['Journey exceeds 90 seconds', 'JOURNEY_TOO_SLOW'],
+  ['Private header failure', 'PRIVATE_HEADERS'], ['Private canonical failure', 'PRIVATE_CANONICAL'],
+  ['Keyboard reachability or occlusion failure', 'KEYBOARD_ACCESSIBILITY'],
+  ['Reflow, required control, accessible name or inline error failure', 'FORM_ACCESSIBILITY'],
+]);
+const assert = (ok, message) => { if (!ok) { const error = new Error(message); assertionErrors.add(error); throw error; } };
 const norm = s => s.replace(/\s+/g, ' ').trim();
+const STEPS = new Set(['startup', 'policy', 'navigation', 'server-response', 'html-validation', 'private-response', 'usable-form', 'cass', 'lock', 'review', 'stripe-ready', 'link-visible', 'accessibility']);
+export function routeTemplate(value) {
+  let path; try { path = new URL(value, 'https://redacted.invalid').pathname; } catch { return 'unknown'; }
+  if (['/', '/letters', '/companies', '/sitemap.xml', '/robots.txt', '/api/docket/availability', '/api/docket/verify-address', '/api/docket/lock-and-intent'].includes(path)) return path;
+  if (JOBS.some(([job]) => path === `/send/${job}`)) return '/send/:job';
+  if (JOBS.some(([, slug]) => path === `/notices/${slug}`)) return '/notices/:slug';
+  if (/^\/api\/docket\/attempts\/[^/]+\/review$/.test(path)) return '/api/docket/attempts/:attempt/review';
+  return 'unknown';
+}
+const revision = value => typeof value === 'number' && Number.isSafeInteger(value) ? value : typeof value === 'string' && /^(?:[a-f0-9]{7,64}|[0-9]{1,12})$/.test(value) ? value : 'unrecorded';
+export function diagnostic(error, details = {}) {
+  return { failureCode: error ? assertionErrors.has(error) ? FAILURE_CODES.get(error.message) || 'CHECK_FAILED' : error?.name === 'TimeoutError' ? 'TIMEOUT' : 'RUNNER_ERROR' : null,
+    routeTemplate: routeTemplate(details.route), step: STEPS.has(details.step) ? details.step : 'startup',
+    width: [320, 390, 1280].includes(details.width) ? details.width : null,
+    httpStatus: Number.isInteger(details.httpStatus) && details.httpStatus >= 100 && details.httpStatus <= 599 ? details.httpStatus : null,
+    durationMs: Number.isFinite(details.durationMs) && details.durationMs >= 0 ? Math.round(details.durationMs) : null,
+    build: revision(details.build), policyRevision: revision(details.policyRevision) };
+}
+export function validateFrozenText(body, review, addresses, addressTexts) {
+  assert(norm(body) === norm(review), 'Frozen text parity failure');
+  for (let i = 0; i < addresses.length; i++) {
+    const address = addresses[i];
+    const expected = [address.name, address.addressLine1, address.addressLine2, `${address.city}, ${address.state} ${address.zip}`, address.country].filter(Boolean).join(' ');
+    assert(norm(addressTexts[i]) === norm(expected), 'Frozen address mismatch');
+  }
+}
 export function parseOptions(argv, env = process.env) {
   const [mode, ...args] = argv;
   assert(['html', 'journey', 'edge'].includes(mode), 'Mode must be html, journey or edge');
@@ -117,7 +156,7 @@ async function htmlChecks(browser, opts, report) {
   assert(policyResponse.ok(), 'Current policy unavailable; cannot claim HTML parity');
   const policy = await policyResponse.json();
   assert(Array.isArray(policy.templates), 'Invalid policy response');
-  report.policyRevision = policy.revision;
+  report.policyRevision = revision(policy.revision);
   const allowed = slug => { const p = policy.templates.find(t => t.slug === slug); assert(p, 'Missing policy template'); return p.available && !p.requiresResidence && !p.requiresProperty; };
   const sitemap = await (await context.request.get(`${opts.base}/sitemap.xml`)).text();
   const robots = await (await context.request.get(`${opts.base}/robots.txt`)).text();
@@ -131,9 +170,11 @@ async function htmlChecks(browser, opts, report) {
   for (const [, slug] of JOBS) assert(sitemap.includes(`/notices/${slug}`) === Boolean(allowed(slug)), 'Sitemap eligibility divergence');
   const paths = ['/', '/letters', '/companies', ...JOBS.map(([p]) => `/send/${p}`), ...[JOBS[0], JOBS[3], JOBS[7]].map(([, s]) => `/notices/${s}`)];
   for (const path of paths) {
-    const page = await context.newPage(); const start = performance.now();
+    const page = await context.newPage(); const start = performance.now(); let step = 'navigation', httpStatus = null;
     try {
       const response = await page.goto(opts.base + path, { waitUntil: 'domcontentloaded', timeout: 10000 });
+      httpStatus = response?.status() ?? null; step = 'html-validation';
+      report.checks.push({ check: 'timing', outcome: 'pass', ...diagnostic(null, { route: path, step: 'navigation', httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) });
       assert(response && response.ok(), 'Non-success HTML response');
       const raw = await response.text();
       // Parse only the first response, with scripts/templates removed; never count hydration payload as HTML facts.
@@ -162,15 +203,15 @@ async function htmlChecks(browser, opts, report) {
       }
       const elapsedMs = performance.now() - start; assert(elapsedMs < 10000, 'HTML transition reached 10 seconds');
       for (const width of [320, 390, 1280]) { await page.setViewportSize({ width, height: 900 }); assert(!(await inspectDOM(page)).overflow, 'JS-disabled horizontal overflow'); }
-      report.checks.push({ check: 'html', path, outcome: 'pass', elapsedMs });
-    } catch { report.checks.push({ check: 'html', path, outcome: 'fail' }); }
+      report.checks.push({ check: 'html', path, outcome: 'pass', elapsedMs, ...diagnostic(null, { route: path, step, httpStatus, durationMs: elapsedMs, build: report.build, policyRevision: report.policyRevision }) });
+    } catch (error) { report.checks.push({ check: 'html', outcome: 'fail', ...diagnostic(error, { route: path, step, httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }
     finally { await page.close(); }
   }
   // Synthetic private query variants; never output their URLs or bodies.
   for (const query of ['stage=DS-STAGE-invalid', 'stageId=DS-STAGE-invalid', 'field.senderFullName=Synthetic', 'senderFullName=Synthetic', 'senderAddressLine1=Synthetic']) {
-    const page = await context.newPage();
-    try { const response = await page.goto(`${opts.base}/notices/${JOBS[0][1]}?${query}`); assert(privateHeaders(response.headers()), 'Private header failure'); assert((await inspectDOM(page)).canonical === `${opts.base}/notices/${JOBS[0][1]}`, 'Private canonical failure'); report.checks.push({ check: 'private-response', outcome: 'pass' }); }
-    catch { report.checks.push({ check: 'private-response', outcome: 'fail' }); }
+    const page = await context.newPage(); const start = performance.now(); let httpStatus = null;
+    try { const response = await page.goto(`${opts.base}/notices/${JOBS[0][1]}?${query}`); httpStatus = response?.status() ?? null; assert(privateHeaders(response.headers()), 'Private header failure'); assert((await inspectDOM(page)).canonical === `${opts.base}/notices/${JOBS[0][1]}`, 'Private canonical failure'); report.checks.push({ check: 'private-response', outcome: 'pass', ...diagnostic(null, { route: `/notices/${JOBS[0][1]}`, step: 'private-response', httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }
+    catch (error) { report.checks.push({ check: 'private-response', outcome: 'fail', ...diagnostic(error, { route: `/notices/${JOBS[0][1]}`, step: 'private-response', httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }
     finally { await page.close(); }
   }
   await context.close();
@@ -203,15 +244,23 @@ async function journeyChecks(browser, opts, report) {
     page.on('response', response => {
       if (new URL(response.url()).pathname === '/api/docket/lock-and-intent' && response.ok()) pending.push((async () => { try { const data = await response.json(); validateLock(data); if (opts.stripeTest) assert(data.clientSecret?.startsWith('pi_'), 'Invalid test lock'); lock = data; } catch { lockError = true; } })());
     });
-    const transitionsMs = []; const start = performance.now();
+    const transitionsMs = []; const start = performance.now(); let currentStep = 'navigation', stepStart = start, httpStatus = null;
+    const recordTiming = (step, durationMs, route = scenario.path, status = httpStatus) => report.checks.push({ check: 'timing', outcome: 'pass', ...diagnostic(null, { route, step, width, httpStatus: status, durationMs, build: report.build, policyRevision: report.policyRevision }) });
+    page.on('requestfinished', request => {
+      const path = new URL(request.url()).pathname; const step = path === '/api/docket/verify-address' ? 'cass' : path === '/api/docket/lock-and-intent' ? 'lock' : null;
+      if (step) { const timing = request.timing(); recordTiming(step, timing.responseEnd, path, null); }
+    });
     try {
       assert(typeof scenario.path === 'string' && scenario.path.startsWith('/') && !scenario.path.startsWith('//') && new URL(scenario.path, opts.base).origin === opts.base, 'Same-origin fixture path required');
       const response = await page.goto(opts.base + scenario.path, { waitUntil: 'domcontentloaded', timeout: 9500 });
+      httpStatus = response?.status() ?? null; recordTiming('navigation', performance.now() - start);
+      recordTiming('server-response', (await response?.request().timing())?.responseStart ?? 0);
       assert(response?.ok(), 'Journey entry failed');
-      report.edge = { network: opts.network || 'unspecified', server: response.headers().server || null, via: response.headers().via || null, cloudflare: Boolean(response.headers()['cf-ray']), vercel: Boolean(response.headers()['x-vercel-id']) };
+      report.edge = { network: opts.network || 'unspecified',  cloudflare: Boolean(response.headers()['cf-ray']), vercel: Boolean(response.headers()['x-vercel-id']) };
       for (const step of scenario.steps) {
         assert(step.ready, 'Every step requires a next usable-state locator');
-        const t = performance.now(); const target = step.target ? locator(page, step.target) : null;
+        currentStep = STEPS.has(step.phase) ? step.phase : 'usable-form'; stepStart = performance.now();
+        const t = stepStart; const target = step.target ? locator(page, step.target) : null;
         if (step.action === 'fill') await target.fill(step.value);
         else if (step.action === 'select') await target.selectOption(step.value);
         else if (step.action === 'check') await target.check();
@@ -226,11 +275,12 @@ async function journeyChecks(browser, opts, report) {
         const ready = locator(page, step.ready); await ready.waitFor({ state: step.hidden ? 'hidden' : 'visible' });
         if (step.text !== undefined) assert(norm(await ready.innerText()).includes(step.text), 'Expected text missing');
         if (step.valueEquals !== undefined) assert(await ready.inputValue() === step.valueEquals, 'Input changed unexpectedly');
-        const elapsed = performance.now() - t; transitionsMs.push(elapsed); assert(elapsed < 10000, 'Transition reached 10 seconds');
+        const elapsed = performance.now() - t; transitionsMs.push(elapsed); recordTiming(currentStep, elapsed); assert(elapsed < 10000, 'Transition reached 10 seconds');
         const body = await page.locator('body').innerText();
         assert(!/verify you are human|checking your browser|complete the captcha|access denied/i.test(body), 'Site challenge encountered');
         if (step.audit) await uiAudit(page);
       }
+      currentStep = 'review'; stepStart = performance.now();
       await Promise.all(pending); assert(!lockError, 'Invalid frozen response');
       await uiAudit(page);
       await page.evaluate(() => { document.documentElement.style.zoom = '2'; }); await uiAudit(page); await page.evaluate(() => { document.documentElement.style.zoom = ''; });
@@ -240,15 +290,21 @@ async function journeyChecks(browser, opts, report) {
         const frozen = locator(page, scenario.frozenText); assert(await frozen.isVisible(), 'Frozen reading view not visible');
         const parsed = await context.newPage(); await parsed.setContent(lock.reviewPayload.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ''));
         const text = norm(await parsed.locator('body').innerText()); await parsed.close();
-        const review = norm(await frozen.innerText()); assert(review.includes(text), 'Frozen text parity failure');
-        for (const address of [lock.frozenSenderAddress, lock.frozenRecipientAddress]) for (const field of ['name', 'addressLine1', 'city', 'state', 'zip']) assert(review.includes(address[field]), 'Frozen address missing');
+        const review = await frozen.innerText();
+        const addressTexts = await Promise.all(['From', 'To'].map(async name => { const block = page.getByRole('heading', { name, exact: true }).locator('..').locator('p'); assert(await block.isVisible(), 'Frozen address not visible'); return block.innerText(); }));
+        validateFrozenText(text, review, [lock.frozenSenderAddress, lock.frozenRecipientAddress], addressTexts);
+        recordTiming('review', performance.now() - stepStart);
+        currentStep = 'stripe-ready'; stepStart = performance.now();
         assert(await locator(page, scenario.paymentReady).isEnabled(), 'Payment form not ready');
+        recordTiming('stripe-ready', performance.now() - stepStart);
+        currentStep = 'link-visible'; stepStart = performance.now();
         const frames = page.frames().filter(f => /^https:\/\/(?:[^/]+\.)?stripe\.com\//.test(f.url()));
         assert(frames.length && (await Promise.all(frames.map(async f => (await f.getByText('Link', { exact: true }).count()) > 0 && await f.getByText('Link', { exact: true }).first().isVisible()))).some(Boolean), 'Stripe Link not visibly available');
+        recordTiming('link-visible', performance.now() - stepStart);
       } else assert(scenario.expected === 'blocked' && scenario.blockedMessage && await locator(page, scenario.blockedMessage).isVisible(), 'Negative scenario lacks visible rejection');
       const activeMs = transitionsMs.reduce((sum, ms) => sum + ms, 0); const elapsedMs = performance.now() - start; assert(activeMs < 90000, 'Journey exceeds 90 seconds');
-      report.checks.push({ check: opts.mode, scenario: scenario.id, width, outcome: 'pass', activeMs, elapsedMs, transitionsMs, blockedRequests: blocked, liveSubmitted: false });
-    } catch { report.checks.push({ check: opts.mode, scenario: scenario.id, width, outcome: 'fail', transitionsMs, blockedRequests: blocked, liveSubmitted: false }); }
+      report.checks.push({ check: opts.mode, scenarioIndex: fixture.scenarios.indexOf(scenario), width, outcome: 'pass', activeMs, elapsedMs, transitionsMs, blockedRequests: blocked, liveSubmitted: false });
+    } catch (error) { report.checks.push({ check: opts.mode, width, outcome: 'fail', transitionsMs, activeMs: transitionsMs.reduce((sum, ms) => sum + ms, 0) + performance.now() - stepStart, elapsedMs: performance.now() - start, blockedRequests: blocked, liveSubmitted: false, ...diagnostic(error, { route: scenario.path, step: currentStep, width, httpStatus, durationMs: performance.now() - stepStart, build: report.build, policyRevision: report.policyRevision }) }); }
     finally { await context.close(); }
   }
 }
@@ -256,9 +312,9 @@ export async function main(argv) {
   const opts = parseOptions(argv);
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ headless: true, executablePath: process.env.DS_CHROME_PATH });
-  const report = { evidenceKind: 'chromium-regression', date: new Date().toISOString(), origin: opts.base, browser: browser.version(), build: opts.build || 'unrecorded', policyRevision: opts['policy-revision'] || 'unrecorded', liveSubmitted: false, checks: [] };
+  const report = { evidenceKind: 'chromium-regression', date: new Date().toISOString(), origin: opts.base, browser: browser.version(), build: revision(opts.build), policyRevision: revision(opts['policy-revision']), liveSubmitted: false, checks: [] };
   try { if (opts.mode === 'html') await htmlChecks(browser, opts, report); else await journeyChecks(browser, opts, report); }
-  catch { report.checks.push({ check: 'runner', outcome: 'fail' }); }
+  catch (error) { report.checks.push({ check: 'runner', outcome: 'fail', ...diagnostic(error, { build: report.build, policyRevision: report.policyRevision }) }); }
   finally { await browser.close(); }
   console.log(JSON.stringify(report, null, 2));
   if (!report.checks.length || report.checks.some(c => c.outcome !== 'pass')) process.exitCode = 1;

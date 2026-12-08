@@ -1,9 +1,20 @@
-import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { GOOGLE_CONVERSION_CONSENT_COOKIE, verifyConsentSessionToken } from '../lib/admin-console/advertising/consent';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
 import { withVerifiedLockFixture } from './helpers/verified-lock-fixture';
 import { computeFrozenReviewHash, frozenBodyText, frozenReviewText, isValidFrozenReview } from '../src/lib/docket/frozen-review';
 import { persistedFrozenReview } from '../src/lib/docket/frozen-review-server';
+
+function withConsentSigningKey(t: TestContext) {
+  const previous = process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY;
+  process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY = 'offline_frozen_review_signing_key_32_chars';
+  t.after(() => {
+    if (previous === undefined) delete process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY;
+    else process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY = previous;
+  });
+}
 
 const fixture = (suffix: string, discountCode?: string) => withVerifiedLockFixture({
   slug: 'arbitration-opt-out-procedure-request', tier: 'certified', customerEmail: 'synthetic@example.com',
@@ -16,9 +27,10 @@ const fixture = (suffix: string, discountCode?: string) => withVerifiedLockFixtu
     consumerResidenceState: 'IN', productOrPlatformName: 'Example & <Device>', accountIdentifier: 'test-account', termsEffectiveOrPurchaseDate: '2026-11-01',
   },
 });
-const request = (body: unknown) => new NextRequest('http://localhost/api/docket/lock-and-intent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const request = (body: unknown, headers: Record<string, string> = {}) => new NextRequest('http://localhost/api/docket/lock-and-intent', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-test('frozen review survives fresh, reused, recovered and legacy locks without re-rendering; tampering blocks', async () => {
+test('frozen review survives fresh, reused, recovered and legacy locks without re-rendering; tampering blocks', async t => {
+  withConsentSigningKey(t);
   const [{ POST }, { POST: recover }, db, { getAttempt }] = await Promise.all([
     import('../app/api/docket/lock-and-intent/route'), import('../app/api/docket/attempts/[attemptId]/review/route'),
     import('../lib/firebase-admin'), import('../src/lib/checkout-attempts/store'),
@@ -28,6 +40,16 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
   const first = await firstResponse.json();
   assert.equal(firstResponse.status, 200, JSON.stringify(first));
   assert.equal(firstResponse.headers.get('cache-control'), 'private, no-store');
+  assert.equal(firstResponse.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(firstResponse.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+  const cookie = firstResponse.cookies.get(GOOGLE_CONVERSION_CONSENT_COOKIE)!;
+  assert.ok(cookie?.value);
+  const nonce = verifyConsentSessionToken(cookie.value);
+  assert.ok(nonce);
+  assert.match(firstResponse.headers.get('set-cookie')!, /HttpOnly/i);
+  assert.match(firstResponse.headers.get('set-cookie')!, /SameSite=lax/i);
+  const originalOrder = (await db.getOrderById(first.orderId))!;
+  assert.equal(originalOrder.marketingConsentEvidence?.sessionBinding, createHash('sha256').update(nonce).digest('hex'));
   assert.ok(isValidFrozenReview(first));
   assert.equal(first.frozenSenderAddress.addressLine2, 'Unit 6');
   assert.equal(first.frozenRecipientAddress.addressLine2, 'Suite 3');
@@ -37,7 +59,17 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
   assert.match(text, /Example & <Device>/);
   assert.match(text, /\/s\/ Taylor Morgan/);
   assert.match(text, /not a law firm/);
-  const replay = await (await POST(request(body))).json();
+  const replayResponse = await POST(request(body)); // Simulate a lost response, including its cookie.
+  assert.equal(replayResponse.headers.get('set-cookie'), null);
+  const replay = await replayResponse.json();
+  assert.equal(replay.clientSecret, first.clientSecret);
+  assert.equal(replay.orderId, first.orderId);
+  assert.deepEqual((await db.getOrderById(first.orderId))?.marketingConsentEvidence, originalOrder.marketingConsentEvidence);
+  const boundResponse = await POST(request(fixture('REV004'), { Cookie: `${GOOGLE_CONVERSION_CONSENT_COOKIE}=${cookie.value}` }));
+  assert.equal(boundResponse.status, 200);
+  assert.equal(boundResponse.headers.get('set-cookie'), null, 'existing signed binding is not rotated');
+  const bound = await boundResponse.json();
+  assert.equal((await db.getOrderById(bound.orderId))?.marketingConsentEvidence?.sessionBinding, originalOrder.marketingConsentEvidence?.sessionBinding);
   assert.equal(replay.attemptId, first.attemptId);
   assert.equal(replay.reviewPayload, first.reviewPayload);
   assert.equal(replay.frozenReviewHash, first.frozenReviewHash);
@@ -65,7 +97,8 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
   assert.equal(missing.headers.get('cache-control'), 'private, no-store');
 });
 
-test('free and discounted locks bind the final cents and saved addresses on replay', async () => {
+test('free and discounted locks bind the final cents and saved addresses on replay', async t => {
+  withConsentSigningKey(t);
   const [{ POST }, db] = await Promise.all([import('../app/api/docket/lock-and-intent/route'), import('../lib/firebase-admin')]);
   for (const [suffix, percent, cents] of [['REV002', 100, 0], ['REV003', 20, 1596]] as const) {
     const discountCode = `FROZEN${suffix}`;
@@ -73,6 +106,10 @@ test('free and discounted locks bind the final cents and saved addresses on repl
     const body = fixture(suffix, discountCode);
     const response = await POST(request(body)); const data = await response.json();
     assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+    assert.equal(Boolean(response.cookies.get(GOOGLE_CONVERSION_CONSENT_COOKIE)), cents > 0);
     assert.equal(data.amountCents, cents);
     if (cents === 0) assert.equal(data.clientSecret, null);
     assert.ok(isValidFrozenReview(data));
@@ -85,4 +122,25 @@ test('free and discounted locks bind the final cents and saved addresses on repl
 
 test('reading text decodes escaped markup only after removing document markup', () => {
   assert.equal(frozenBodyText('<html><head><title>Not body</title></head><body><p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</p><p>A &amp; B &#039;ok&#039;</p><script>not text</script></body></html>'), '<script>alert("x")</script>\n\nA & B \'ok\'');
+});
+
+test('missing consent secret preserves checkout without inventing a session or conversion', async () => {
+  const keys = ['GOOGLE_CONVERSION_CONSENT_SIGNING_KEY', 'ADMIN_SESSION_SIGNING_KEY'] as const;
+  const saved = keys.map(key => process.env[key]);
+  keys.forEach(key => delete process.env[key]);
+  try {
+    const [{ POST }, db, { POST: purchase }] = await Promise.all([import('../app/api/docket/lock-and-intent/route'), import('../lib/firebase-admin'), import('../app/api/marketing/purchase/route')]);
+    const response = await POST(request(fixture('REV005')));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('set-cookie'), null);
+    const data = await response.json();
+    assert.ok(isValidFrozenReview(data));
+    const order = (await db.getOrderById(data.orderId))!;
+    assert.equal(order.marketingConsentEvidence?.sessionBinding, '');
+    assert.equal(order.marketingConsentEvidence?.status, 'unknown');
+    const conversion = await purchase(new NextRequest('http://localhost/api/marketing/purchase', { method: 'POST', headers: { Origin: 'http://localhost' }, body: JSON.stringify({ orderId: data.orderId }) }));
+    assert.equal(conversion.status, 204);
+  } finally {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+  }
 });

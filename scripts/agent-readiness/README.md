@@ -37,3 +37,13 @@ The scorer rejects duplicates, malformed data and unsupported passes; lists miss
 `journeys.jsonl` accepts only Muse/Grok Bot/Dots × A/B. Pass rows require version/date, `discoveredUnaided`, `exactFrozenText`, `addressesMatch`, `cassResolved`, `affirmed`, `snapshotConfirmed`, `paymentReady`, `linkVisible`, `poppyStagingPassed`, `poppyProductionPassed` all true; zero `rescueCount` and `siteChallenges`; `liveSubmitted: false`; `activeMs`, `elapsedMs`, `approvalWaitMs`, nonempty `transitionsMs`, matching `slowestTransitionMs`; expected canonical `selectedJob`, `recipientId` (null for A, leg_rku for B), `tier` and `priceCents`. Pass requires active <90 seconds and every transition <10 seconds. Non-pass needs a reason. Keep unavailable platforms explicitly untested.
 
 `server.json` is an unpublished remote-only candidate following the official registry schema. `com.docketstamp/docketstamp` requires owner DNS/HTTP namespace verification; no verification or listing is claimed. Version 0.1.0 is proposed metadata, not proof of deployed protocol compatibility. Owner publication remains gated on Gate 3B and a production read-only smoke test. Official documentation: https://modelcontextprotocol.io/registry/remote-servers.
+
+## Staging-only integrated checkout
+
+Run from the release worktree after confirming the Firebase traffic SHA, Stripe test configuration, disabled ad delivery and mock CASS. Set DS_CHROME_PATH to the installed Chrome executable if Playwright Chromium is absent.
+
+```sh
+node --import tsx scripts/agent-readiness/staging-checkout.cjs --staging-only "$(git rev-parse HEAD)"
+```
+
+The embedded fixtures use the fictional deposit and opt-out samples. Each runs at 320, 390 and 1280 px against the fixed staging origin. The script uses a simulated WebMCP host, tests capability recovery, blocks payment and dispatch requests, and stops at visible Link. Output is JSONL without personal values or bearer links. Timings separate the page transition, CASS and lock, review, Stripe readiness and Link visibility from total elapsed time. Respect the address service limit of 20 requests per IP per hour. These synthetic results do not represent named agent trials or independently hosted edge measurements.

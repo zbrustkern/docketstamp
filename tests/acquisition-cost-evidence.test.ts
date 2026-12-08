@@ -14,7 +14,10 @@ test('cost evidence refuses private data and incomplete coverage contracts',()=>
   assert.equal(CostEvidenceSchema.safeParse({...record,sourceRef:'https://private.example/letter'}).success,false);
   assert.equal(CostEvidenceSchema.safeParse({...record,coverageEndUtc:undefined}).success,false);
 });
-test('reviewed CSV import validates campaign identity, dates, currency, counts and formulas',()=>{
+test('reviewed CSV import validates campaign identity, dates, currency, counts and formulas',(t)=>{
+  // Noon in the campaign timezone: yesterday is complete, today is partial.
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-10T18:00:00.000Z')});
+  t.after(()=>t.mock.timers.reset());
   const good='campaign_id,date,impressions,clicks,spend,currency\n24457739017,2026-11-09,100,2,10.25,USD';
   const rows=parseSpendCsv(good,'spend',PILOT_KEY,'reviewed_ads_export_1');
   assert.equal(rows[0].kind,'spend');
@@ -29,6 +32,7 @@ test('reviewed CSV import validates campaign identity, dates, currency, counts a
   assert.throws(()=>parseSpendCsv(good,'spend','google:cpc:unregistered','reviewed_ads_export_1'),/CAMPAIGN_NOT_REGISTERED/);
   const partialToday='campaign_id,date,impressions,clicks,spend,currency,coverage\n24457739017,2026-11-10,10,1,1.00,USD,partial';
   assert.equal(parseSpendCsv(partialToday,'spend',PILOT_KEY,'reviewed_ads_export_1')[0].coverage,'partial');
+  assert.throws(()=>parseSpendCsv(partialToday.replace('2026-11-10','2026-11-11'),'spend',PILOT_KEY,'reviewed_ads_export_1'),/CSV_COVERAGE_END_INVALID/);
   assert.throws(()=>parseSpendCsv(partialToday.replace(',partial',',complete'),'spend',PILOT_KEY,'reviewed_ads_export_1'),/CSV_DAY_NOT_COMPLETE/);
   assert.throws(()=>parseSpendCsv('campaign_id,date,impressions,clicks,spend,currency,coverage,coverage_end_utc\n24457739017,2026-11-10,10,1,1.00,USD,partial,2026-11-11T06:00:00.001Z','spend',PILOT_KEY,'reviewed_ads_export_1'),/CSV_COVERAGE_END_INVALID/);
   const orderCsv='order_id,amount,currency,effective_at,source_ref,authority,coverage\no_123,8.18,USD,2026-11-09T12:00:00.000Z,invoice_123,actual,complete';

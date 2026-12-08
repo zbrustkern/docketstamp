@@ -1,0 +1,350 @@
+{
+  "date": "2026-12-08T17:47:47.860Z",
+  "environment": "staging",
+  "revision": "233240969cfbbc432569bfeff47b5677762b63b2",
+  "firebaseBuild": "build-2026-12-08-002",
+  "trafficPercent": 100,
+  "firstRun": {
+    "evidenceKind": "chromium-regression",
+    "date": "2026-12-08T17:47:22.024Z",
+    "origin": "https://staging.docketstamp.com",
+    "browser": "158.0.8127.108",
+    "build": "2332409",
+    "policyRevision": 0,
+    "liveSubmitted": false,
+    "checks": [
+      {
+        "check": "html",
+        "path": "/",
+        "outcome": "fail"
+      },
+      {
+        "check": "html",
+        "path": "/letters",
+        "outcome": "pass",
+        "elapsedMs": 500.3948329999994
+      },
+      {
+        "check": "html",
+        "path": "/companies",
+        "outcome": "pass",
+        "elapsedMs": 319.0220420000005
+      },
+      {
+        "check": "html",
+        "path": "/send/security-deposit-letter",
+        "outcome": "pass",
+        "elapsedMs": 286.51174999999967
+      },
+      {
+        "check": "html",
+        "path": "/send/move-out-notice",
+        "outcome": "pass",
+        "elapsedMs": 298.7452919999996
+      },
+      {
+        "check": "html",
+        "path": "/send/landlord-repair-request",
+        "outcome": "pass",
+        "elapsedMs": 351.67333300000064
+      },
+      {
+        "check": "html",
+        "path": "/send/credit-bureau-dispute-letter",
+        "outcome": "pass",
+        "elapsedMs": 262.90029200000026
+      },
+      {
+        "check": "html",
+        "path": "/send/debt-validation-letter",
+        "outcome": "pass",
+        "elapsedMs": 286.2614999999987
+      },
+      {
+        "check": "html",
+        "path": "/send/contract-cancellation-letter",
+        "outcome": "pass",
+        "elapsedMs": 323.503917
+      },
+      {
+        "check": "html",
+        "path": "/send/product-refund-dispute-letter",
+        "outcome": "pass",
+        "elapsedMs": 309.3822089999994
+      },
+      {
+        "check": "html",
+        "path": "/send/arbitration-opt-out-letter",
+        "outcome": "pass",
+        "elapsedMs": 330.4432080000006
+      },
+      {
+        "check": "html",
+        "path": "/send/data-deletion-request-letter",
+        "outcome": "pass",
+        "elapsedMs": 414.8577499999992
+      },
+      {
+        "check": "html",
+        "path": "/notices/security-deposit-accounting-request",
+        "outcome": "pass",
+        "elapsedMs": 288.16883400000006
+      },
+      {
+        "check": "html",
+        "path": "/notices/credit-report-dispute-request",
+        "outcome": "pass",
+        "elapsedMs": 295.0294589999994
+      },
+      {
+        "check": "html",
+        "path": "/notices/arbitration-opt-out-procedure-request",
+        "outcome": "pass",
+        "elapsedMs": 262.4321660000005
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      }
+    ]
+  },
+  "rerun": {
+    "evidenceKind": "chromium-regression",
+    "date": "2026-12-08T17:47:47.860Z",
+    "origin": "https://staging.docketstamp.com",
+    "browser": "158.0.8127.108",
+    "build": "2332409",
+    "policyRevision": 0,
+    "liveSubmitted": false,
+    "checks": [
+      {
+        "check": "html",
+        "path": "/",
+        "outcome": "pass",
+        "elapsedMs": 611.6953330000001
+      },
+      {
+        "check": "html",
+        "path": "/letters",
+        "outcome": "pass",
+        "elapsedMs": 241.61245899999994
+      },
+      {
+        "check": "html",
+        "path": "/companies",
+        "outcome": "pass",
+        "elapsedMs": 244.0965839999999
+      },
+      {
+        "check": "html",
+        "path": "/send/security-deposit-letter",
+        "outcome": "pass",
+        "elapsedMs": 241.567458
+      },
+      {
+        "check": "html",
+        "path": "/send/move-out-notice",
+        "outcome": "pass",
+        "elapsedMs": 259.9947920000004
+      },
+      {
+        "check": "html",
+        "path": "/send/landlord-repair-request",
+        "outcome": "pass",
+        "elapsedMs": 256.88783399999966
+      },
+      {
+        "check": "html",
+        "path": "/send/credit-bureau-dispute-letter",
+        "outcome": "pass",
+        "elapsedMs": 247.08499999999913
+      },
+      {
+        "check": "html",
+        "path": "/send/debt-validation-letter",
+        "outcome": "pass",
+        "elapsedMs": 518.0755410000002
+      },
+      {
+        "check": "html",
+        "path": "/send/contract-cancellation-letter",
+        "outcome": "pass",
+        "elapsedMs": 268.6220000000003
+      },
+      {
+        "check": "html",
+        "path": "/send/product-refund-dispute-letter",
+        "outcome": "pass",
+        "elapsedMs": 252.54500000000007
+      },
+      {
+        "check": "html",
+        "path": "/send/arbitration-opt-out-letter",
+        "outcome": "pass",
+        "elapsedMs": 288.0016249999999
+      },
+      {
+        "check": "html",
+        "path": "/send/data-deletion-request-letter",
+        "outcome": "pass",
+        "elapsedMs": 358.4072499999993
+      },
+      {
+        "check": "html",
+        "path": "/notices/security-deposit-accounting-request",
+        "outcome": "pass",
+        "elapsedMs": 228.60075000000052
+      },
+      {
+        "check": "html",
+        "path": "/notices/credit-report-dispute-request",
+        "outcome": "pass",
+        "elapsedMs": 237.231041
+      },
+      {
+        "check": "html",
+        "path": "/notices/arbitration-opt-out-procedure-request",
+        "outcome": "pass",
+        "elapsedMs": 238.67466700000023
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      },
+      {
+        "check": "private-response",
+        "outcome": "pass"
+      }
+    ]
+  },
+  "poppyDiscovery": [
+    {
+      "id": "discovery.https",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.redirects-https",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.redirects-well-known",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.json",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.schema",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.supported-versions",
+      "status": "skip"
+    },
+    {
+      "id": "discovery.versions-same-company",
+      "status": "skip"
+    },
+    {
+      "id": "discovery.protocol-version",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.domain-matches-host",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.interface-present",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.extension-names",
+      "status": "skip"
+    },
+    {
+      "id": "discovery.sign-in-disabled",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.web-disabled",
+      "status": "pass"
+    },
+    {
+      "id": "discovery.web-unscoped",
+      "status": "pass"
+    }
+  ],
+  "publicChecks": [
+    "directory links 38 of 38",
+    "sitemap jobs 9 companies true staging robots blanket true",
+    "discovery URLs 9 9",
+    "tier facts [",
+    "  [ 'first_class', true, true ],",
+    "  [ 'certified', true, true ],",
+    "  [ 'certified_return_receipt', true, true ]",
+    "]",
+    "CORS http://localhost:6274 204 *",
+    "CORS https://agent.example 204 *",
+    "CORS https://agent.example/path 403 *",
+    "fitness refusal 400 CONFLICT_OF_INTEREST"
+  ],
+  "sdkChecks": [
+    "tools [",
+    "  'list_docket_notices',",
+    "  'search_verified_recipients',",
+    "  'preview_docket_notice',",
+    "  'stage_certified_notice'",
+    "]",
+    "jobs 9",
+    "preview_docket_notice 2795 true false 4",
+    "stage_certified_notice 2795 true true 4"
+  ],
+  "syntheticChromeChecks": [
+    "stage 201 undefined [] [] 1995 max-age=0, no-store, private",
+    "security-deposit-letter 1280 200 noindex, nofollow, noarchive no-referrer",
+    "status loading_draft [] {} certified",
+    "lock 200 undefined true",
+    "review frozen 1995 true true",
+    "recovery 404 200 true",
+    "payment 11036 ms 10 Link visible true js errors 0 submitted false",
+    "arbitration-opt-out-letter 390 200 noindex, nofollow, noarchive undefined",
+    "fill true",
+    "recipient true",
+    "status review_and_sign [] {} certified_return_receipt",
+    "saved 201 undefined 2795",
+    "saved resumed at 320px [ true, true, true ]",
+    "lock 200 undefined true",
+    "review frozen 2795 true true",
+    "recovery 404 200 true",
+    "payment 9670 ms 10 Link visible true js errors 0 submitted false"
+  ]
+}

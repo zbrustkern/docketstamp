@@ -12,6 +12,9 @@ import { POST as confirmOrderPost } from '../app/api/checkout/confirm-order/rout
 import { GET as accountGet } from '../app/api/account/route';
 import { getOrderById, getOrderByDocketId, saveOrder, updateOrderStatus } from '../lib/firebase-admin';
 import { MailTierId } from '../src/lib/docket/types';
+import { createConsentSessionToken, GOOGLE_CONVERSION_CONSENT_COOKIE, recordGoogleConversionConsent } from '../lib/admin-console/advertising/consent';
+import { observeAcquisition } from '../lib/acquisition';
+import { firestoreDb } from '../lib/firebase-admin';
 import { createDocumentIntegrityEvidence } from '../src/lib/docket/integrity-evidence';
 
 // Enable mock stripe payment mode in test environment
@@ -41,21 +44,46 @@ describe('S5 Delivery and Payment Acceptance Gate', () => {
   };
 
   describe('1. 3-Tier Delivery Pricing & Representation Agreement', () => {
-    it('does not accept a browser consent assertion as advertising authority at lock', async () => {
-      const req = new NextRequest('http://localhost:3000/api/docket/lock-and-intent', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(withVerifiedLockFixture({
-          slug: 'security-deposit-return-demand-letter', userValues: validTenantValues,
-          signatureAdoption: { adopted: true, affirmed: true, signerName: validTenantValues.senderFullName },
-          tier: 'first_class', customerEmail: 'consent-fixture@example.invalid',
-          marketingConsent: true,
-        })),
-      });
-      const response = await lockAndIntentPost(req);
-      assert.equal(response.status, 200);
-      const order = await getOrderById((await response.json()).orderId);
-      assert.equal(order?.attribution?.marketingConsent, false);
-      assert.equal(order?.marketingConsentEvidence?.status, 'unknown');
+    it('derives consent and retained clicks from server evidence regardless of body assertions', async () => {
+      const priorKey = process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY;
+      process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY = 'offline_consent_regression_signing_key_32_chars';
+      try {
+        for (const status of ['unknown', 'denied', 'withdrawn', 'gpc'] as const) {
+          const token = createConsentSessionToken();
+          if (status === 'denied' || status === 'withdrawn') {
+            await recordGoogleConversionConsent({ token, status, gpc: false });
+          }
+          const sessionId = `consent_${status}`;
+          const { touch, rawClicks } = observeAcquisition({ search: '?utm_source=google&utm_medium=cpc&gclid=synthetic_consent_click', origin: 'http://localhost:3000', sessionId, surface: 'notice_workspace', now: Date.now(), touchId: `touch_${status}` });
+          for (const marketingConsent of [undefined, true, false]) {
+            const response = await lockAndIntentPost(new NextRequest('http://localhost:3000/api/docket/lock-and-intent', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: `${GOOGLE_CONVERSION_CONSENT_COOKIE}=${token}`, ...(status === 'gpc' ? { 'Sec-GPC': '1' } : {}) },
+              body: JSON.stringify(withVerifiedLockFixture({
+                slug: 'security-deposit-return-demand-letter', userValues: validTenantValues,
+                signatureAdoption: { adopted: true, affirmed: true, signerName: validTenantValues.senderFullName },
+                tier: 'first_class', customerEmail: 'consent-fixture@example.invalid', marketingConsent, sessionId,
+                acquisitionV2: { schemaVersion: 2, firstObserved: touch, currentSession: touch, persistence: 'persistent', missingReasons: [] },
+                acquisitionClicks: rawClicks,
+              })),
+            }));
+            assert.equal(response.status, 200);
+            const { orderId } = await response.json();
+            const order = await getOrderById(orderId);
+            const permitted = status === 'unknown';
+            assert.equal(order?.attribution?.marketingConsent, permitted);
+            assert.equal(order?.marketingConsentEvidence?.status, status === 'gpc' ? 'unknown' : status);
+            if (status === 'unknown') assert.equal(order?.marketingConsentEvidence?.grantId, undefined);
+            for (const touch of [order?.acquisitionV2?.firstObserved, order?.acquisitionV2?.currentSession]) {
+              assert.equal(touch?.clicks.length, permitted ? 1 : 0);
+            }
+            const clicks = await firestoreDb.collection('acquisition_click_evidence_v2').where('orderId', '==', orderId).get();
+            assert.equal(clicks.size, permitted ? 1 : 0);
+          }
+        }
+      } finally {
+        if (priorKey === undefined) delete process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY;
+        else process.env.GOOGLE_CONVERSION_CONSENT_SIGNING_KEY = priorKey;
+      }
     });
 
     it('defines all 3 USPS delivery tiers with exact amounts and service levels', () => {

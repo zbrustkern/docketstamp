@@ -93,3 +93,20 @@ test('workspace URL prefill has the same field boundary as WebMCP', () => {
     assert.notEqual(draft.userValues[key], 'forged');
   }
 });
+
+test('status never advertises a stale next action during staged hydration', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  let active = setup().workspace;
+  let changeValues = false;
+  globalThis.fetch = async () => {
+    active = { ...active, getStatus: () => ({ nextAction: 'loading_draft' }),
+      currentValues: changeValues ? { ...active.currentValues, consumerResidenceState: 'TX' } : active.currentValues };
+    return Response.json({ revision: 1, templates: [entry] });
+  };
+  const status = createWorkspaceTools(() => active, new AbortController().signal)
+    .find(tool => tool.name === 'get_docket_status')!;
+  assert.equal((await status.execute({}) as { nextAction: string }).nextAction, 'loading_draft');
+  changeValues = true;
+  assert.deepEqual(await status.execute({}), { success: false, code: 'DRAFT_CHANGED', nextAction: 'refresh_status' });
+});

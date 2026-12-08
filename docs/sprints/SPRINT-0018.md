@@ -2,6 +2,8 @@
 
 **Active · December 8, 2026 · CHAPTER-0001**
 
+[Production release plan and merge rehearsal](SPRINT-0018-PRODUCTION.md) · Hold promotion until the integrated checkout passes staging and the release owner approves the candidate.
+
 Approved for implementation and staging. Apply the [five validator refinements](../acquisition/2026-12-05-docketstamp-browser-readiness.md#december-8-validator-requirements) to frozen structured addresses, sensitive response headers, public MCP origins, explicit tier precedence and migration/branch checks. Production rollout and external publication are separate release decisions.
 [Implementation design, exact paths and verification commands](../acquisition/2026-12-05-docketstamp-browser-readiness.md) · [Reliable commerce and customer continuity](../chapters/CHAPTER-0001-reliable-commerce-and-customer-continuity.md)
 

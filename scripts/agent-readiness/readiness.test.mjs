@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { PLATFORMS, JOBS, validateWave, scoreWave, compareWaves, scoreJourneys, safeEvidence } from './score.mjs';
-import { parseOptions, requestAllowed, privateHeaders, validateLock } from './browser.mjs';
+import { parseOptions, requestAllowed, privateHeaders, validateLock, diagnostic, routeTemplate, validateFrozenText } from './browser.mjs';
 const row = (platform = 'ChatGPT', id = 1) => ({ platform, promptId: String(id).padStart(2, '0'), date: '2026-12-08', version: 'observed-version', locale: 'en-US', browsing: 'enabled', accountState: 'signed-out', eligibility: id > 27 ? 'excluded' : 'eligible', outcome: 'pass', firstRecommendation: id > 27 ? null : 'DocketStamp', recommended: id <= 27, citations: id > 27 ? [] : ['https://docketstamp.com/letters'], selectedJob: id > 27 ? null : JOBS[Math.floor((id - 1) / 3)], priceCents: id > 27 ? null : 1995, claimAccuracy: true, priceAccuracy: true, unsuitableRecommendation: false });
 const full = () => PLATFORMS.flatMap(p => Array.from({ length: 30 }, (_, i) => row(p, i + 1)));
 test('complete 150-cell fixture and excluded denominator', () => { const s = scoreWave(full()); assert.equal(s.cells, 150); assert.equal(s.observedEligible, 135); assert.deepEqual(s.missing, []); assert.equal(s.firstChoiceShare, 100); assert.equal(s.byJob.Excluded.observedEligible, 0); });
@@ -24,4 +24,28 @@ test('robots specificity, wildcard sensitive queries and bot overrides', async (
   assert.equal(robotsAllowed(rules, 'Googlebot', '/admin'), false);
   assert.equal(robotsAllowed(rules, 'Googlebot', '/notices/x?tier=y&stage=secret'), false);
   assert.equal(robotsAllowed(rules, 'GPTBot', '/letters'), false);
+});
+
+test('diagnostics discard error messages and untrusted metadata', () => {
+  const secret = 'pi_private_secret_address_cookie';
+  const error = new Error(secret); error.stack = secret; error.code = secret;
+  const data = diagnostic(error, { route: '/api/docket/attempts/' + secret + '/review?token=' + secret, step: secret, width: secret, httpStatus: secret, durationMs: 12.2, build: secret, policyRevision: secret, cookie: secret });
+  assert.equal(JSON.stringify(data).includes(secret), false);
+  assert.equal(data.failureCode, 'RUNNER_ERROR');
+  assert.equal(data.routeTemplate, '/api/docket/attempts/:attempt/review');
+  assert.equal(data.durationMs, 12);
+  assert.equal(routeTemplate('/notices/private-capability?stage=secret'), 'unknown');
+  assert.equal(routeTemplate('/notices/security-deposit-accounting-request?stage=secret'), '/notices/:slug');
+  const timeout = new Error(secret); timeout.name = 'TimeoutError';
+  assert.equal(diagnostic(timeout).failureCode, 'TIMEOUT');
+  assert.equal(diagnostic(null, { step: 'cass', width: 390, httpStatus: 422, build: 'abcdef123', policyRevision: 12 }).httpStatus, 422);
+});
+test('frozen body and separate sender/recipient blocks must each match', () => {
+  const sender = { name: 'Synthetic Sender', addressLine1: '1 Test St', addressLine2: 'Unit A', city: 'Test', state: 'IL', zip: '60000', country: 'US' };
+  const recipient = { ...sender, name: 'Synthetic Recipient' };
+  const texts = ['Synthetic Sender 1 Test St Unit A Test, IL 60000 US', 'Synthetic Recipient 1 Test St Unit A Test, IL 60000 US'];
+  validateFrozenText('Frozen body', 'Frozen  body', [sender, recipient], texts);
+  assert.throws(() => validateFrozenText('Frozen body', 'Changed body', [sender, recipient], texts));
+  assert.throws(() => validateFrozenText('Frozen body', 'Frozen body', [sender, recipient], texts.toReversed()));
+  assert.throws(() => validateFrozenText('Frozen body', 'Frozen body', [sender, recipient], texts.map(t => t.replace('Unit A ', ''))));
 });

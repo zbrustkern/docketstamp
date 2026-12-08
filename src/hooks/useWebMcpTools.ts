@@ -130,7 +130,12 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
     tool('get_docket_status', 'Check eligibility, required fields, verification and next action.', empty, async () => {
       const workspace = current();
       const decision = await availability(workspace.currentValues);
-      return { ...workspace.getStatus(), availability: decision,
+      // Staged hydration can change the next action while the policy read is in flight.
+      const latest = current();
+      if (latest.currentValues !== workspace.currentValues || signal.aborted) {
+        return { success: false, code: 'DRAFT_CHANGED', nextAction: 'refresh_status' };
+      }
+      return { ...latest.getStatus(), availability: decision,
         ...(!decision.allowed ? { nextAction: decision.code } : {}) };
     }),
   ];
