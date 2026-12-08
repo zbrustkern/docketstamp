@@ -1,3 +1,4 @@
+import { SocialSchema, socialTouch } from './stats/social-touch';
 import { z } from 'zod';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
@@ -13,6 +14,7 @@ export const ClickEvidenceSchema = z.object({
   type: z.enum(['gclid', 'gbraid', 'wbraid']), digest: z.string().regex(/^[a-f0-9]{64}$/), expiresAt: instant,
 });
 export const AcquisitionTouchSchema = z.object({
+  social: SocialSchema.optional(),
   touchId: id, sessionId: id, observedAt: instant,
   source: z.enum(['google', 'bing', 'meta', 'instagram', 'direct', 'referral', 'unknown']),
   medium: z.enum(['cpc', 'organic', 'social', 'referral', 'none', 'unknown']),
@@ -45,7 +47,7 @@ export function acquisitionSurface(path: string): AcquisitionTouch['entrySurface
 }
 
 /** Only the reviewed pilot label is accepted. Unknown labels are never stored as free text. */
-export function observeAcquisition(input: { search: string; referrer?: string; origin: string; sessionId: string; surface: AcquisitionTouch['entrySurface']; now: number; touchId: string; restricted?: boolean }) {
+export function observeAcquisition(input: { path?: string; search: string; referrer?: string; origin: string; sessionId: string; surface: AcquisitionTouch['entrySurface']; now: number; touchId: string; restricted?: boolean }) {
   const params = new URLSearchParams(input.search);
   const issues: AcquisitionTouch['issues'] = [];
   const get = (key: string) => {
@@ -99,6 +101,7 @@ export function observeAcquisition(input: { search: string; referrer?: string; o
   if (issues.includes('conflicting_parameters') || issues.includes('invalid_parameters')) { source = 'unknown'; medium = 'unknown'; }
   const knownCampaign = source === 'google' && medium === 'cpc' && campaign === PILOT_CAMPAIGN;
   const touch: AcquisitionTouch = {
+    social: socialTouch(input.path, params),
     touchId: input.touchId, sessionId: input.sessionId, observedAt: new Date(input.now).toISOString(), source, medium,
     ...(knownCampaign ? { campaignId: PILOT_CAMPAIGN, platformCampaignId: '24457739017' as const } : {}),
     ...(creative && /^\d{1,24}$/.test(creative) ? { creativeId: creative } : {}),

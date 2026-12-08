@@ -1,3 +1,4 @@
+import { observeAcquisition } from '../lib/acquisition';
 import { createHash } from 'node:crypto';
 import { GOOGLE_CONVERSION_CONSENT_COOKIE, verifyConsentSessionToken } from '../lib/admin-console/advertising/consent';
 import { test, type TestContext } from 'node:test';
@@ -35,7 +36,13 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
     import('../app/api/docket/lock-and-intent/route'), import('../app/api/docket/attempts/[attemptId]/review/route'),
     import('../lib/firebase-admin'), import('../src/lib/checkout-attempts/store'),
   ]);
-  const body = fixture('REV001');
+  const touch = observeAcquisition({
+    path: '/send/security-deposit-letter', surface: 'send_landing', sessionId: 'guest_session',
+    search: '?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=bio_deposit',
+    origin: 'https://docketstamp.com', touchId: 'guest_touch', now: Date.now(),
+  }).touch;
+  const body = { ...fixture('REV001'), telemetrySessionId: 'guest_session',
+    acquisitionV2: { schemaVersion: 2, firstObserved: touch, currentSession: touch, persistence: 'persistent', missingReasons: [] } };
   const firstResponse = await POST(request(body));
   const first = await firstResponse.json();
   assert.equal(firstResponse.status, 200, JSON.stringify(first));
@@ -50,6 +57,12 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
   assert.match(firstResponse.headers.get('set-cookie')!, /SameSite=lax/i);
   const originalOrder = (await db.getOrderById(first.orderId))!;
   assert.equal(originalOrder.marketingConsentEvidence?.sessionBinding, createHash('sha256').update(nonce).digest('hex'));
+  assert.equal(originalOrder.attribution?.utmSource, 'instagram');
+  assert.equal(originalOrder.attribution?.utmMedium, 'organic_social');
+  assert.equal(originalOrder.attribution?.utmCampaign, 'docketstamp_launch');
+  assert.equal(originalOrder.attribution?.utmContent, 'bio_deposit');
+  assert.deepEqual(originalOrder.acquisitionV2?.currentSession?.social, touch?.social);
+  const originalSecret = first.clientSecret;
   assert.ok(isValidFrozenReview(first));
   assert.equal(first.frozenSenderAddress.addressLine2, 'Unit 6');
   assert.equal(first.frozenRecipientAddress.addressLine2, 'Suite 3');
@@ -62,7 +75,8 @@ test('frozen review survives fresh, reused, recovered and legacy locks without r
   const replayResponse = await POST(request(body)); // Simulate a lost response, including its cookie.
   assert.equal(replayResponse.headers.get('set-cookie'), null);
   const replay = await replayResponse.json();
-  assert.equal(replay.clientSecret, first.clientSecret);
+  assert.equal(replay.clientSecret, originalSecret);
+  assert.deepEqual((await db.getOrderById(first.orderId))?.acquisitionV2, originalOrder.acquisitionV2);
   assert.equal(replay.orderId, first.orderId);
   assert.deepEqual((await db.getOrderById(first.orderId))?.marketingConsentEvidence, originalOrder.marketingConsentEvidence);
   const boundResponse = await POST(request(fixture('REV004'), { Cookie: `${GOOGLE_CONVERSION_CONSENT_COOKIE}=${cookie.value}` }));

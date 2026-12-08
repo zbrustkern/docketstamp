@@ -27,7 +27,7 @@ function Tracker() {
     const surface = acquisitionSurface(pathname);
     if (!surface) return;
     captureCurrentAcquisition();
-    emitBusinessEvent({ eventName: 'entry_viewed', entrySurface: surface, logicalKey: `entry:${pathname}` });
+    emitBusinessEvent({ eventName: 'entry_viewed', entrySurface: surface, logicalKey: 'session-entry' });
   }, [pathname, search]);
   return null;
 }

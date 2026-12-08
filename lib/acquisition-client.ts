@@ -72,17 +72,25 @@ export function captureCurrentAcquisition(): Stored {
   const priorSnapshot = sanitizeAcquisition(prior?.snapshot, sessionId, now);
   const firstStore = read(FIRST_KEY, true);
   const first = sanitizeAcquisition(firstStore?.snapshot, undefined, now).firstObserved || priorSnapshot.firstObserved;
-  const observation = observeAcquisition({ search: window.location.search, referrer: observedDocument ? undefined : document.referrer, origin: window.location.origin, sessionId, surface, now, touchId: `touch_${crypto.randomUUID()}`, restricted: restricted() });
+  const observation = observeAcquisition({ path, search: window.location.search, referrer: observedDocument ? undefined : document.referrer, origin: window.location.origin, sessionId, surface, now, touchId: `touch_${crypto.randomUUID()}`, restricted: restricted() });
   const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
   const isNewArrival = !observedDocument && navigation?.type !== 'reload' && navigation?.type !== 'back_forward';
-  const sameEvidence = (a: typeof observation.touch, b: typeof observation.touch) => JSON.stringify(a && [a.source,a.medium,a.campaignId,a.creativeId,a.clicks.map(c=>c.digest)]) === JSON.stringify(b && [b.source,b.medium,b.campaignId,b.creativeId,b.clicks.map(c=>c.digest)]);
-  const explicitCampaign = observation.touch?.evidence === 'campaign_parameters' || observation.touch?.evidence === 'click_identifier';
+  const evidenceKey = (t: NonNullable<typeof observation.touch>) => JSON.stringify([
+    t.source, t.medium, t.campaignId, t.creativeId, t.social?.state === 'tagged' ? t.social : t.social?.state,
+    t.clicks.map(c => c.digest),
+  ]);
+  const explicitCampaign = observation.touch?.social?.state === 'tagged' || observation.touch?.social?.state === 'other' || observation.touch?.evidence === 'campaign_parameters' || observation.touch?.evidence === 'click_identifier';
   let current = priorSnapshot.currentSession;
-  if (current && observation.touch && !sameEvidence(current, observation.touch) && (isNewArrival || explicitCampaign)) {
+  if (current && observation.touch && evidenceKey(current) !== evidenceKey(observation.touch) && (isNewArrival || explicitCampaign)) {
     sessionId = getBusinessSessionId(true);
     current = null;
   }
-  if (!current) current = observation.touch ? { ...observation.touch, sessionId } : null;
+  if (!current) {
+    // A same-origin return after session expiry has no external referrer.
+    const touch = observation.touch || observeAcquisition({ path, search: window.location.search,
+      origin: window.location.origin, sessionId, surface, now, touchId: 'touch_' + crypto.randomUUID(), restricted: restricted() }).touch;
+    current = touch ? { ...touch, sessionId } : null;
+  }
   observedDocument = true;
   const snapshot: AcquisitionSnapshot = {
     schemaVersion: 2, firstObserved: first || current, currentSession: current,

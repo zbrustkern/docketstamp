@@ -315,7 +315,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         tier: selectedTier,
         entrySurface: entrySource,
         draftRevision,
-        logicalKey: `checkout-view:${doc.noticeDefinition.slug}:${draftRevision}`,
+        logicalKey: `checkout-view:${doc.noticeDefinition.slug}`,
       });
       trackFunnelEvent({
         eventName: 'checkout_view',

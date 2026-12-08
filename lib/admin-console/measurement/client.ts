@@ -64,6 +64,11 @@ export function compactEventForTransport(input: unknown): Record<string, unknown
     ...(original ? { acquisition: { original, ...(subsequent ? { subsequentTouches: [subsequent] } : {}) } } : {}),
   };
   if (byteLength(JSON.stringify(result)) <= MAX_EVENT_BODY_BYTES) return result;
+  if (result.acquisitionV2) {
+    const snapshot = sanitizeAcquisition(rawV2, parsed.data.sessionId);
+    result = { ...event, acquisitionV2: { ...snapshot, firstObserved: null } };
+    if (byteLength(JSON.stringify(result)) <= MAX_EVENT_BODY_BYTES) return result;
+  }
   if (result.acquisition) {
     result = { ...event, acquisition: { original } };
     if (byteLength(JSON.stringify(result)) <= MAX_EVENT_BODY_BYTES) return result;

@@ -534,6 +534,8 @@ export async function POST(req: NextRequest) {
     if (!measurementPermitted) {
       for (const touch of [acquisition.firstObserved, acquisition.currentSession]) if (touch) touch.clicks = [];
     }
+    const social = acquisition.currentSession?.social;
+    const tagged = social?.state === 'tagged' ? social : undefined;
     const acquisitionClicks = sanitizeRawClicks(rawAcquisitionClicks, acquisition, lockedAt);
     const orderRecord: Order = {
       id: orderId,
@@ -576,9 +578,10 @@ export async function POST(req: NextRequest) {
       attribution: {
         sessionId: cleanSessionId,
         entrySource: cleanEntrySource,
-        utmSource: acquisition.currentSession?.source,
-        utmMedium: acquisition.currentSession?.medium,
-        utmCampaign: acquisition.currentSession?.campaignId,
+        utmSource: tagged?.source ?? acquisition.currentSession?.source,
+        utmMedium: tagged?.medium ?? acquisition.currentSession?.medium,
+        utmCampaign: tagged?.campaign ?? acquisition.currentSession?.campaignId,
+        utmContent: tagged?.content ?? undefined,
         // The request body is never authority to transmit to an advertising provider.
         marketingConsent: measurementPermitted,
       },
