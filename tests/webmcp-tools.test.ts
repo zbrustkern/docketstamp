@@ -79,3 +79,17 @@ test('document registration has priority, cleanup runs once, and failed registra
   } } }]);
   assert.equal(registered.size, 0);
 });
+
+test('workspace URL prefill has the same field boundary as WebMCP', () => {
+  const params = new URLSearchParams({
+    'field.senderFullName': 'Alex Example', recipientAddressLine2: 'Suite 100',
+    'field.statuteCitation': 'forged', docketId: 'forged', 'field.signatureAdoption': 'forged',
+  });
+  const draft = resolveInitialWorkspaceDraft({ notice, searchParams: params });
+  assert.equal(draft.userValues.senderFullName, 'Alex Example');
+  assert.equal(draft.userValues.recipientAddressLine2, 'Suite 100');
+  for (const key of ['statuteCitation', 'docketId', 'signatureAdoption']) {
+    assert.equal(draft.explicitKeys.has(key), false);
+    assert.notEqual(draft.userValues[key], 'forged');
+  }
+});

@@ -530,7 +530,10 @@ describe('Sprint 0018 draft and transport contract', () => {
     assert.equal((await mcpGet(request)).status, 405);
     const options = await mcpOptions(request);
     assert.equal(options.status, 204); assert.match(options.headers.get('access-control-allow-headers')!, /MCP-Protocol-Version/);
-    for (const origin of ['null', 'http://localhost:3000', 'https://127.0.0.1', 'https://agent.example/path']) assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { Origin: origin })).status, 403);
+    for (const origin of ['http://localhost:3000', 'https://127.0.0.1', 'https://agent.example:8443']) {
+      assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { Origin: origin })).status, 200);
+    }
+    for (const origin of ['null', 'malformed', 'https://user@agent.example', 'https://agent.example/path']) assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { Origin: origin })).status, 403);
     assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { Accept: 'application/json', 'MCP-Protocol-Version': '2025-06-18' })).status, 406);
     assert.equal((await rpc([{ jsonrpc: '2.0', id: 2, method: 'ping' }])).status, 400);
     assert.equal((await rpc({ jsonrpc: '2.0', method: 'tools/call', params: { name: 'stage_certified_notice' } })).status, 400);
@@ -577,9 +580,10 @@ describe('Sprint 0018 draft and transport contract', () => {
         const staged = await createStagedDraft({ noticeSlug: 'service-cancellation-request' });
         assert.ok(staged.success);
         if (staged.success) assert.equal(new URL(staged.reviewUrl).origin, origin);
-        const redirected = await poppyGet(new NextRequest('https://alias.example/.well-known/poppy.json'));
-        assert.equal(redirected.status, 308); assert.equal(redirected.headers.get('location'), `${origin}/.well-known/poppy.json`);
-        const poppy = await (await poppyGet()).json();
+        const manifest = await poppyGet();
+        assert.equal(manifest.status, 200);
+        assert.equal(manifest.headers.get('location'), null);
+        const poppy = await manifest.json();
         assert.deepEqual(poppy, { protocol_version: '1.0', organization: { name: 'DocketStamp', domain: new URL(origin).host }, web: {} });
       }
       for (const origin of ['http://example.com', 'https://user:pass@example.com', 'https://example.com/path', 'https://127.0.0.1']) {

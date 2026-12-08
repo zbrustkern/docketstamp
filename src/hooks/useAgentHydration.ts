@@ -184,7 +184,7 @@ export function useAgentHydration({
       if (rec) {
         values.recipientFormalName = rec.formalRecipientLine || rec.brandName;
         values.recipientAddressLine1 = rec.addressLine1;
-        values.recipientAddressLine2 = rec.addressLine2 || "";
+        values.recipientAddressLine2 = rec.addressLine2 || '';
         values.recipientCity = rec.city;
         values.recipientState = rec.state;
         values.recipientZip = rec.zip;
@@ -297,6 +297,7 @@ export function useAgentHydration({
           if (rec) {
             fieldValues.recipientFormalName = rec.formalRecipientLine || rec.brandName;
             fieldValues.recipientAddressLine1 = rec.addressLine1;
+            fieldValues.recipientAddressLine2 = rec.addressLine2 || '';
             fieldValues.recipientCity = rec.city;
             fieldValues.recipientState = rec.state;
             fieldValues.recipientZip = rec.zip;

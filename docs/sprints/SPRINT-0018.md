@@ -9,7 +9,13 @@ Approved for implementation and staging. Apply the [five validator refinements](
 
 The staging branch started at `aba963a` with the Sprint 0017 changes already merged. Policy revision 0 exposed all nine jobs on staging before rollout. Existing unrelated working files and the main-only advertising change are excluded. See [browser and evidence commands](../../scripts/agent-readiness/README.md). Run `npm run test:agent-readiness` for the combined offline regression suite.
 
-The release build, TypeScript, 71 agent-readiness checks, 43 document tests, 40 robustness tests and the template governance suite passed locally. The broader suite has two independent advertising issues at the staging base. The legacy audit reports the purchase destination in `lib/admin-console/advertising/web-purchase.ts` and the CSV fixture in `tests/acquisition-cost-evidence.test.ts` fails coverage-end validation. Keep the paid experiment on hold. No live customer payment, mail, registry, search-console or advertising change is part of this staging rollout.
+The release build, TypeScript, 72 agent-readiness checks, 43 document tests, 40 robustness tests and the template governance suite passed locally. The broader suite has two independent advertising issues at the staging base. The legacy audit reports the purchase destination in `lib/admin-console/advertising/web-purchase.ts` and the CSV fixture in `tests/acquisition-cost-evidence.test.ts` fails coverage-end validation. Keep the paid experiment on hold. No live customer payment, mail, registry, search-console or advertising change is part of this staging rollout.
+
+### First hosted verification
+
+On Firebase staging build `build-2026-12-08-001` (`8ec3d23`), Chrome 158 opened a staged deposit request at 1280 px and filled a Roku opt-out at 390 px through a simulated WebMCP host. Both reached the Stripe Payment Element with Link visible, valid frozen addresses and text, and totals of $19.95 and $27.95 respectively. The Roku path selected the recipient after the tier and saved a private review link. Both stopped before submission. The independent MCP SDK 1.26.0 connected, listed nine jobs and checked both preview and stage. These are synthetic staging results, separate from Gate 5.
+
+The first hosted run found a Poppy redirect loop under Firebase’s internal origin rewrite and a 38 px overflow on the 320 px directory. The follow-up returns the configured manifest directly, wraps the directory badge and footer links, permits syntactically valid local MCP inspectors, and filters URL prefills with the same field list as WebMCP. Rerun the hosted checks against the final build before promotion.
 
 ## Pyramid Index
 

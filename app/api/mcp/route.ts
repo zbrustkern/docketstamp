@@ -19,12 +19,12 @@ const MCP_TOOLS = [
 ];
 function originAllowed(req: NextRequest): boolean {
   const origin = req.headers.get('origin');
-  if (!origin) return true;
+  if (origin === null) return true;
   try {
     const url = new URL(origin);
-    // This is a public zero-auth endpoint. Public HTTPS clients may call it;
-    // reject opaque, malformed and private origins (including DNS-rebinding targets).
-    return url.origin === origin && url.protocol === 'https:' && !url.username && !url.password && url.hostname.includes('.') && !url.hostname.endsWith('.local') && !/^\d+\./.test(url.hostname) && !url.hostname.includes(':');
+    // Public, stateless MCP accepts browser clients including local inspectors.
+    // A serialized web origin contains no path, credentials, query or fragment.
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === origin;
   } catch { return false; }
 }
 function error(id: unknown, code: number, message: string, status = 200) {

@@ -235,7 +235,7 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
                 >
                   <div>
                     {/* Header: Brand + Honest Badge */}
-                    <div className="flex items-start justify-between gap-3 mb-2">
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 mb-2">
                       <div>
                         <h2 className="text-lg font-bold text-white">
                           {recipient.brandName}
@@ -332,7 +332,7 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
             {STATUTORY_COMPLIANCE_DISCLOSURE}
           </p>
           <p className="text-[10px] text-slate-500">{UPL_COMPLIANCE_FOOTER_TEXT('DIRECTORY')}</p>
-          <div className="flex items-center justify-center gap-4 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
             <Link href="/" className="hover:text-slate-200 transition">
               Home
             </Link>

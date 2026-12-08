@@ -27,6 +27,7 @@
  *    - Hydration never overwrites subsequent user edits.
  */
 
+import { supportedDraftFields } from './renderer/notice-preview';
 import {
   NoticeTemplateDefinition,
   NoticeFieldConfig,
@@ -644,6 +645,7 @@ export function resolveInitialWorkspaceDraft({
       if (rec) {
         explicitValues.recipientFormalName = rec.formalRecipientLine || rec.brandName;
         explicitValues.recipientAddressLine1 = rec.addressLine1;
+        explicitValues.recipientAddressLine2 = rec.addressLine2 || '';
         explicitValues.recipientCity = rec.city;
         explicitValues.recipientState = rec.state;
         explicitValues.recipientZip = rec.zip;
@@ -666,28 +668,17 @@ export function resolveInitialWorkspaceDraft({
     }
 
     // Direct and dot-notation field params
-    const noticeFieldKeys = new Set(notice.fields.map((f) => f.key));
-    const commonFieldKeys = new Set([
-      'senderFullName',
-      'senderAddressLine1',
-      'senderAddressLine2',
-      'senderCity',
-      'senderState',
-      'senderZip',
-      'propertyState',
-      'consumerResidenceState',
-      'docketId',
-    ]);
+    const noticeFieldKeys = supportedDraftFields(notice);
 
     params.forEach((val, key) => {
       if (!val) return;
       if (key.startsWith('field.')) {
         const fieldKey = key.slice(6);
-        if (fieldKey) {
+        if (noticeFieldKeys.has(fieldKey)) {
           explicitValues[fieldKey] = val;
           explicitKeys.add(fieldKey);
         }
-      } else if (noticeFieldKeys.has(key) || commonFieldKeys.has(key)) {
+      } else if (noticeFieldKeys.has(key)) {
         explicitValues[key] = val;
         explicitKeys.add(key);
       }
