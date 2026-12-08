@@ -111,6 +111,19 @@ test('browser first/current sessions survive navigation, refresh, denied storage
     assert.equal(workspaceHop.snapshot.currentSession?.touchId, sendLanding.snapshot.currentSession?.touchId);
     assert.equal(workspaceHop.snapshot.currentSession?.source, 'instagram');
     assert.equal(workspaceHop.snapshot.currentSession?.entrySurface, 'send_landing');
+    // The editor consumes routing context before the outer tracker can resume.
+    const tagged = '?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=deposit_reel';
+    documentEntry(tagged);
+    const landing = captureCurrentAcquisition().snapshot.currentSession!;
+    (window as any).location.search = '';
+    assert.deepEqual(captureCurrentAcquisition().snapshot.currentSession?.social, {
+      state: 'tagged', source: 'instagram', medium: 'organic_social', campaign: 'docketstamp_launch',
+      content: 'deposit_reel', landing: '/notices/security-deposit-return-demand-letter',
+    });
+    (window as any).location.search = tagged.replace('deposit_reel','deposit_carousel');
+    const carousel = captureCurrentAcquisition().snapshot.currentSession!;
+    assert.notEqual(carousel.sessionId, landing.sessionId);
+    assert.equal(captureCurrentAcquisition().snapshot.currentSession?.sessionId, carousel.sessionId);
   } finally {
     for(const [k,d] of descriptors) { if(d)Object.defineProperty(globalThis,k,d);else delete (globalThis as any)[k]; }
   }

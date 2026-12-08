@@ -15,6 +15,7 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { captureCurrentAcquisition } from '@/lib/acquisition-client';
 import { useSearchParams } from 'next/navigation';
 import {
   NoticeTemplateDefinition,
@@ -69,7 +70,12 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   // Personal query inputs, session recovery and docket identifiers belong only
   // to this tab. The server page supplies the public facts and requirements.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    // The inner workspace removes query parameters from history. The layout
+    // tracker may still be suspended when the workspace hydrates first.
+    try { captureCurrentAcquisition(); } catch { /* Measurement cannot block editing. */ }
+    setMounted(true);
+  }, []);
   const notice = propNotice || (slug ? getNoticeBySlug(slug) : undefined);
 
   if (!notice) {
