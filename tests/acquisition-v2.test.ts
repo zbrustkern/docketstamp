@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { observeAcquisition, sanitizeAcquisition, sanitizeRawClicks, PILOT_CAMPAIGN, CLICK_EVIDENCE_MS, FIRST_TOUCH_MS } from '../lib/acquisition';
+import { acquisitionSurface, observeAcquisition, sanitizeAcquisition, sanitizeRawClicks, PILOT_CAMPAIGN, CLICK_EVIDENCE_MS, FIRST_TOUCH_MS } from '../lib/acquisition';
 import { captureCurrentAcquisition, readCurrentAcquisition, CURRENT_KEY } from '../lib/acquisition-client';
 import { getBusinessSessionId } from '../lib/admin-console/measurement/session';
 
@@ -96,7 +96,44 @@ test('browser first/current sessions survive navigation, refresh, denied storage
     put('navigator',{globalPrivacyControl:true});
     assert.deepEqual(captureCurrentAcquisition().rawClicks,[]);
     assert.deepEqual(readCurrentAcquisition().snapshot.currentSession?.clicks,[]);
+    // Landing on /send/* with Instagram bio tags carries cleanly into /notices/*.
+    put('navigator',{globalPrivacyControl:false});
+    local.data.clear(); session.data.clear();
+    documentEntry('?utm_source=instagram&utm_medium=social');
+    (window as any).location.pathname = '/send/security-deposit-letter';
+    const sendLanding = captureCurrentAcquisition();
+    assert.equal(sendLanding.snapshot.currentSession?.source, 'instagram');
+    assert.equal(sendLanding.snapshot.currentSession?.medium, 'social');
+    assert.equal(sendLanding.snapshot.currentSession?.entrySurface, 'send_landing');
+    (window as any).location.pathname = '/notices/security-deposit-accounting-request';
+    (window as any).location.search = '?tier=certified';
+    const workspaceHop = captureCurrentAcquisition();
+    assert.equal(workspaceHop.snapshot.currentSession?.touchId, sendLanding.snapshot.currentSession?.touchId);
+    assert.equal(workspaceHop.snapshot.currentSession?.source, 'instagram');
+    assert.equal(workspaceHop.snapshot.currentSession?.entrySurface, 'send_landing');
   } finally {
     for(const [k,d] of descriptors) { if(d)Object.defineProperty(globalThis,k,d);else delete (globalThis as any)[k]; }
   }
+});
+
+test('send landing pages and Instagram/social acquisition inputs normalize cleanly without leaking free text', () => {
+  assert.equal(acquisitionSurface('/send/security-deposit-letter'), 'send_landing');
+  const igSocial = observe('?utm_source=instagram&utm_medium=social', { surface: 'send_landing' }).touch!;
+  assert.equal(igSocial.source, 'instagram');
+  assert.equal(igSocial.medium, 'social');
+  assert.equal(igSocial.entrySurface, 'send_landing');
+  assert.deepEqual(igSocial.issues, []);
+
+  const igBio = observe('?utm_source=ig&utm_medium=bio&utm_campaign=bio_deposit', { surface: 'send_landing' }).touch!;
+  assert.equal(igBio.source, 'instagram');
+  assert.equal(igBio.medium, 'social');
+  assert.equal(igBio.campaignId, undefined);
+  assert.ok(!JSON.stringify(igBio).includes('bio_deposit'));
+
+  const igRef = observe('', { referrer: 'https://l.instagram.com/', surface: 'send_landing' }).touch!;
+  assert.equal(igRef.source, 'instagram');
+  assert.equal(igRef.medium, 'social');
+  assert.equal(igRef.evidence, 'referrer');
+
+  assert.equal(observe('', { referrer: 'https://evilinstagram.com/' }).touch?.source, 'referral');
 });

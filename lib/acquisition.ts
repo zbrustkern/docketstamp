@@ -14,12 +14,12 @@ export const ClickEvidenceSchema = z.object({
 });
 export const AcquisitionTouchSchema = z.object({
   touchId: id, sessionId: id, observedAt: instant,
-  source: z.enum(['google', 'bing', 'meta', 'direct', 'referral', 'unknown']),
+  source: z.enum(['google', 'bing', 'meta', 'instagram', 'direct', 'referral', 'unknown']),
   medium: z.enum(['cpc', 'organic', 'social', 'referral', 'none', 'unknown']),
   campaignId: z.literal(PILOT_CAMPAIGN).optional(),
   platformCampaignId: z.literal('24457739017').optional(),
   creativeId: z.string().regex(/^\d{1,24}$/).optional(),
-  entrySurface: z.enum(['home', 'notice_workspace', 'company_directory', 'notice_directory', 'public_information']),
+  entrySurface: z.enum(['home', 'send_landing', 'notice_workspace', 'company_directory', 'notice_directory', 'public_information']),
   evidence: z.enum(['campaign_parameters', 'click_identifier', 'referrer', 'no_referrer', 'unknown']),
   issues: z.array(reason).max(9),
   clicks: z.array(ClickEvidenceSchema).max(3),
@@ -36,6 +36,7 @@ export const clickDigest = (value: string) => bytesToHex(sha256(value));
 
 export function acquisitionSurface(path: string): AcquisitionTouch['entrySurface'] | null {
   if (path === '/') return 'home';
+  if (path.startsWith('/send/')) return 'send_landing';
   if (path.startsWith('/notices/')) return 'notice_workspace';
   if (path === '/companies') return 'company_directory';
   if (path === '/letters') return 'notice_directory';
@@ -63,9 +64,21 @@ export function observeAcquisition(input: { search: string; referrer?: string; o
   let source: AcquisitionTouch['source'] = 'unknown', medium: AcquisitionTouch['medium'] = 'unknown';
   let evidence: AcquisitionTouch['evidence'] = 'unknown';
   const hasParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'gbraid', 'wbraid'].some(key => params.has(key));
+  const normalizedSource = rawSource?.toLowerCase();
+  const normalizedMedium = rawMedium?.toLowerCase();
   if (hasParams) {
-    source = rawSource === 'google' || rawSource === 'bing' || rawSource === 'meta' ? rawSource : rawClicks.length ? 'google' : 'unknown';
-    medium = rawMedium === 'cpc' || rawMedium === 'organic' || rawMedium === 'social' ? rawMedium : rawClicks.length ? 'cpc' : 'unknown';
+    source = normalizedSource === 'google' || normalizedSource === 'bing' || normalizedSource === 'meta'
+      ? normalizedSource
+      : normalizedSource === 'instagram' || normalizedSource === 'ig'
+        ? 'instagram'
+        : normalizedSource === 'facebook' || normalizedSource === 'fb'
+          ? 'meta'
+          : rawClicks.length ? 'google' : 'unknown';
+    medium = normalizedMedium === 'cpc' || normalizedMedium === 'organic' || normalizedMedium === 'social' || normalizedMedium === 'referral'
+      ? normalizedMedium
+      : normalizedMedium === 'organic_social' || normalizedMedium === 'bio' || normalizedMedium === 'social_bio' || normalizedMedium === 'profile'
+        ? 'social'
+        : rawClicks.length ? 'cpc' : 'unknown';
     evidence = rawSource || campaign ? 'campaign_parameters' : rawClicks.length ? 'click_identifier' : 'unknown';
     if (campaign && campaign !== PILOT_CAMPAIGN) issues.push('campaign_unrecognized');
     if (medium === 'cpc' && !campaign) issues.push('campaign_missing');
@@ -75,8 +88,12 @@ export function observeAcquisition(input: { search: string; referrer?: string; o
       const ref = new URL(input.referrer);
       const host = ref.hostname.toLowerCase();
       if (ref.origin === input.origin) return { touch: null, rawClicks: [] };
-      source = /(^|\.)google\.[a-z.]+$/.test(host) ? 'google' : /(^|\.)bing\.com$/.test(host) ? 'bing' : 'referral';
-      medium = source === 'referral' ? 'referral' : 'organic'; evidence = 'referrer';
+      if (/(^|\.)google\.[a-z.]+$/.test(host)) { source = 'google'; medium = 'organic'; }
+      else if (/(^|\.)bing\.com$/.test(host)) { source = 'bing'; medium = 'organic'; }
+      else if (/(^|\.)instagram\.com$/.test(host)) { source = 'instagram'; medium = 'social'; }
+      else if (/(^|\.)(facebook|fb)\.com$/.test(host)) { source = 'meta'; medium = 'social'; }
+      else { source = 'referral'; medium = 'referral'; }
+      evidence = 'referrer';
     } catch { issues.push('invalid_parameters'); }
   } else { source = 'direct'; medium = 'none'; evidence = 'no_referrer'; }
   if (issues.includes('conflicting_parameters') || issues.includes('invalid_parameters')) { source = 'unknown'; medium = 'unknown'; }

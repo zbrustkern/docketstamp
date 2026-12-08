@@ -17,6 +17,7 @@ function safeLabel(value: string | null): string | undefined {
 
 function entrySurface(pathname: string): string {
   if (pathname === '/') return 'home';
+  if (pathname.startsWith('/send/')) return 'send_landing';
   if (pathname.startsWith('/notices/')) return 'notice_workspace';
   if (pathname.startsWith('/companies')) return 'company_directory';
   if (pathname === '/letters') return 'notice_directory';
