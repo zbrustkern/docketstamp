@@ -24,11 +24,28 @@ Use 1–9 real posts, descending by date. Aim for 40 characters per title with a
 
 Use one stable lowercase placement per creative, up to 48 characters. Start with a letter and separate words with a single underscore or hyphen. Examples include `deposit_carousel`, `deposit_deadline_carousel`, `certified_mail_reel` and `post_20261208_02`. On `unsupported_placement` use the suggested post date and sequence or another unique safe code. Keep a retired code retired. Never use a customer reference, private name or the fixed hub/button codes. Reordering or correcting a current post should preserve its original code.
 
+The prefixes `ds_` and `re_` can precede reviewed placement words, including `ds_certified` and `re_deadline`. Names, standalone numbers after a prefix and unsupported vocabulary are rejected. Prefer ordinary educational titles. The terms “tracking”, “order” and “docket” are reserved except for specific generic phrases such as “How USPS tracking works”, “USPS tracking explained”, “How to track your order” and “What is a docket?”. Never append an identifier.
+
 ## Interpret the report
 
 Query [social stats](https://staging.docketstamp.com/api/stats/social) with the reader bearer and inclusive `since` and `until` Chicago dates (YYYY-MM-DD, at most 31 days). Count all taps, including exploration, separately from placement credit. The most recent same-tab choice before first edit gets the session. Checkout or lock serves as the fallback. Later clicks cannot move that frozen order. This measures selection intent. It cannot identify the original Instagram impression.
 
 Sum primary rows across template splits for a placement before computing conversion rates. Never add first-touch comparison rows. Staging payments appear under excluded tests. Use `coverage.ig_hub` separately from order coverage. An unobserved count on a partial day is unknown. Visits without a recorded click remain provisional while sessions or upload retries are active. A subsequent-day click updates the entry-day cohort. Direct tagged links do not prove a hub click. Bare hub visits contribute to hub totals even when there is no tagged entry. Blocked scripts, storage or consent can leave gaps.
+
+With GPC, denied marketing or ad measurement, or unavailable hub storage, the shared bio URL cannot establish continuity. The ordinary tagged destination can still record an entry. No extra hub visit, selection or pin is inferred. A visitor who leaves the restricted hub without following a link may be unobserved.
+
+Under `coverage.ig_hub.issues`, `missing_projections` counts distinct eligible entries with no matching session record. `invalid_projections` covers mismatches, stale or inconsistent evidence. These retain the original entry label. Investigate sustained increases separately from `ig_join_unavailable`, which indicates a read or budget failure and can degrade session coverage. Ignore bots and unrelated arrivals for these joins.
+
+## Operator recovery on staging
+
+Use the operator’s staging credentials outside the web app. Pause publishing, record the current GET ETag and compare the immediately preceding protected list with the desired recovery. For ETag `"5"`, the dry run is
+
+```sh
+ENVIRONMENT=staging FIREBASE_PROJECT_ID=docketstamp-staging GOOGLE_CLOUD_PROJECT=docketstamp-staging \
+  node --import tsx scripts/ig-rollback.ts --environment staging --project docketstamp-staging --expected-revision r5
+```
+
+Replace `r5` with the actual current revision. Confirm the previous revision and count. Repeat with `--apply` only for that same reviewed current revision. Verify a new ETag, all restored tiles and images and the public page before resuming publication. If the command fails, read back before retrying. A stale revision needs fresh review. The operator can restore only the complete previous protected list, including retired placements. The publisher cannot do this. The CLI rejects production.
 
 ## Operations
 
@@ -36,4 +53,4 @@ Sum primary rows across template splits for a placement before computing convers
 - Use distinct random 32-byte base64url credentials. Store only SHA-256 hex digests under `ig_hub_publishers_v1/{environment}` and `social_readers_v1/{environment}`. Set `enabled: false` to revoke, rotate to a fresh digest and verify that the old credential fails. Change only the publisher record to rotate a publishing key.
 - After a verified capture, set only the reader’s `igHubReliableSince` ISO UTC field. Preserve `reliableSince`. Record outages in `igHubOutages` as UTC start/end pairs. Keep unknown counts unavailable during gaps.
 - For a bad edit, disable the publisher first. Inspect the previous protected manifest at `ig_hub_v1/{environment}.previous`. Use an authorized operator transaction to republish that exact validated list at a new revision, retaining historical revisions and reservations. A retired code is intentionally unavailable through publisher PUT. For urgent withdrawal disable the route with `IG_HUB_DISABLED=true` on staging or restore the prior staging build. Never point a rollback at production. Existing immutable image caches can persist for one day. If the link ever goes live, restore the previous bio target until verified.
-- Before any future production rollout, obtain Zeke’s approval after independent review, enable production explicitly, verify project and mode isolation, repeat the hosted checks, transfer the publisher credential through Muse’s secure form and give Zeke the verified URLs and UTC cutover. No production change is included here.
+- Before any future production rollout, obtain Zeke’s approval after independent review. Preserve the existing reader credential and original cutover. Verify the production cohort index is READY, both TTL policies are active and the image payload is exempt from indexing. Explicitly configure the production environment and enable the feature and operator recovery only in a reviewed release. Verify isolation and real capture, set the separate hub cutover, repeat the hosted checks, then transfer only the new publisher credential through Muse’s secure form and give Zeke the verified URLs and UTC cutover. No production change is included here.

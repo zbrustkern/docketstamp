@@ -1,5 +1,5 @@
 'use client';
-import { applyIgNavigation, clearIgState, igInitialTouch, pinIgAcquisition, readIgState } from './social/ig-state';
+import { applyIgNavigation, clearIgState, igInitialTouch, isIgHubLanding, pinIgAcquisition, readIgState } from './social/ig-state';
 import { acquisitionSurface, observeAcquisition, sanitizeAcquisition, sanitizeRawClicks, type AcquisitionSnapshot, type RawClick } from './acquisition';
 import { getBusinessSessionId } from './admin-console/measurement/session';
 
@@ -73,6 +73,9 @@ export function captureCurrentAcquisition(): Stored {
   const prior = read(CURRENT_KEY) || memory;
   const priorSnapshot = sanitizeAcquisition(prior?.snapshot, sessionId, now);
   const hub = readIgState(sessionId);
+  // Without consent or tab continuity the destination is the first measurable arrival.
+  // Do not persist a competing hub touch or rotate an existing campaign here.
+  if (!hub && isIgHubLanding(path, window.location.search)) return readCurrentAcquisition();
   if (!priorSnapshot.currentSession && hub) {
     priorSnapshot.currentSession = igInitialTouch(hub);
     priorSnapshot.firstObserved ||= priorSnapshot.currentSession;

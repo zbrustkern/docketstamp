@@ -24,7 +24,11 @@ test('closed publication schema, policy and privacy',()=>{
     assert.throws(()=>list({utm_content}));
   for(const title of ['<script>','test@example.org','312-555-0123','Planet Fitness','Guaranteed refund','x'.repeat(61),' '])
     assert.throws(()=>list({title}));
-  for(const utm_content of ['post_20261208_02','certified_mail_reel','deposit_deadline_carousel']) list({utm_content});
+  for(const utm_content of ['post_20261208_02','certified_mail_reel','deposit_deadline_carousel','ds_certified','re_deadline']) list({utm_content});
+  for(const utm_content of ['ds_20261208','re_123','ds_private_name']) assert.throws(()=>list({utm_content}));
+  for(const title of ['How USPS tracking works','USPS tracking explained!','How to track your order','What is a docket?']) list({title});
+  for(const title of ['How USPS tracking works #AB123','Order ABC123','USPS tracking 9400 1234 5678','Tracking explained: Jane Smith','Docket XY-19'])
+    assert.throws(()=>list({title}));
   assert.throws(()=>list({posted_at:'2026-02-30'}));
   assert.throws(()=>list({secret:1}));
   assert.throws(()=>parseList({tiles:[sample,sample]},paths));

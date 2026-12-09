@@ -135,7 +135,9 @@ export function parseList(input:unknown,paths:Set<string>) {
     const text=t.title.normalize('NFKC');
     try { assertNonFitnessEntity(text.replace(/[_-]/g,' ')); assertNonFitnessEntity(code.replace(/[_-]/g,' ')); }
     catch { throw new Problem(400,'restricted_content',{index}); }
-    if (privateTitle.test(text) || !paths.has(t.destination) || codes.has(code) || buttons.has(code) ||
+    // Permit generic educational wording without allowing appended order or tracking identifiers.
+    const educational = /^(?:how (?:usps )?tracking works|(?:usps )?tracking explained|how to track your order|what is a docket)\s*[?.!]?$/iu.test(text);
+    if ((!educational && privateTitle.test(text)) || !paths.has(t.destination) || codes.has(code) || buttons.has(code) ||
         code==='bio_hub' || code==='other' || code.startsWith('hash_') ||
         (index && tiles[index-1].posted_at<t.posted_at)) throw new Problem(400,'invalid_tile',{index});
     if (!isPublicPlacement(code)) throw new Problem(400,'unsupported_placement',{index});

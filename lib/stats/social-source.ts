@@ -3,7 +3,7 @@ import { igProjectionId, type IgProjection } from '../social/ig-projection';
 import { IG_EVENTS } from '../social/ig-contract';
 import { firestoreDb as db } from '@/lib/firebase-admin';
 import { readPaymentCoverage } from '@/lib/admin-console/finance/coverage';
-import type { Evidence, Range, RecordData } from './social-report';
+import { isHubEntry, type Evidence, type Range, type RecordData } from './social-report';
 import { reportFailure } from './social-handler';
 
 const pageSize = 1000;
@@ -103,9 +103,16 @@ export async function loadIgSocial(range: Range, env: string, entries: RecordDat
   if (settled[1].status === 'fulfilled') result.igCohorts = settled[1].value as IgProjection[];
   else { result.igFailure = true; reportFailure('ig_cohorts', env, started, settled[1].reason); }
   try {
-    const ids = [...new Set(entries.filter(e => e.eventName === 'entry_viewed' && e.acquisitionV2?.currentSession?.social?.landing === '/ig')
-      .map(e => e.sessionId).filter(id => typeof id === 'string' && id.length <= 160))];
-    if (ids.length > 12000 || ids.length > budget.left) throw new ReadLimit();
+    const classification = env === 'production' ? 'customer' : 'automated_test';
+    const arrivals = new Map<string,number>();
+    for (const entry of entries) {
+      if (!isHubEntry(entry,env)) continue;
+      const time = Date.parse(entry.occurredAt);
+      if (!(time >= range.start && time < range.end)) continue;
+      arrivals.set(entry.sessionId,Math.min(time,arrivals.get(entry.sessionId) ?? time));
+      if (arrivals.size > 12000 || arrivals.size > budget.left) throw new ReadLimit();
+    }
+    const ids = [...arrivals.keys()];
     budget.left -= ids.length;
     for (let i = 0; i < ids.length; i += 100) {
       if (Date.now() >= budget.deadline) throw new ReadLimit();
@@ -113,15 +120,21 @@ export async function loadIgSocial(range: Range, env: string, entries: RecordDat
       const sessions = new Map(batch.map(id => [igProjectionId(env,id),id]));
       const docs = await beforeDeadline(source.getAll(...[...sessions.keys()].map(id => source.collection('ig_hub_sessions_v1').doc(id)),
         { fieldMask: ['environment','classification','eligible','inconsistent','firstViewAt','firstSelectionAt','lastActivityAt','selection','pin'] }), budget.deadline);
-      for (const doc of docs) {
-        const id = sessions.get(doc.id);
-        const p = doc.data() as IgProjection | undefined;
-        if (id && p?.environment === env) {
-          result.igProjections!.set(id,p);
-          if (p.inconsistent) result.igJoinFailure = true;
-        } else result.igJoinFailure = true;
+      // An entry may legitimately arrive without hub telemetry. Only a failed
+      // read or exhausted budget makes the join unavailable for the range.
+      const returned = new Map(docs.map(doc => [doc.id, doc.exists === false ? undefined : doc.data() as IgProjection | undefined]));
+      for (const [key,id] of sessions) {
+        // Firestore returns a snapshot even when the document does not exist.
+        if (!returned.has(key)) { result.igJoinFailure = true; continue; }
+        const p = returned.get(key);
+        if (!p) result.igMissingProjections = (result.igMissingProjections ?? 0) + 1;
+        // A post-midnight selection can refine an earlier entry. A projection
+        // whose entire history predates that entry cannot belong to the visit.
+        else if (p.environment !== env || p.classification !== classification || p.eligible !== true ||
+          p.inconsistent !== false || !(Date.parse(p.lastActivityAt) >= arrivals.get(id)!))
+          result.igInvalidProjections = (result.igInvalidProjections ?? 0) + 1;
+        else result.igProjections!.set(id,p);
       }
-      if (batch.some(id => !result.igProjections!.has(id))) result.igJoinFailure = true;
     }
   } catch (error) { result.igJoinFailure = true; reportFailure('ig_join',env,started,error); }
   return result;

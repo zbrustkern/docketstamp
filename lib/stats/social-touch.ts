@@ -45,7 +45,7 @@ const vocabulary = new Set(('bio link profile links deposit security landlord te
   'test pinned page button cta comment group caption highlight highlights docketstamp hook ugc short creator broad retargeting ' +
   'jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december').split(' '));
 const dateToken = /(^|[_-])(20\d{2})(-?)(\d\d)\3(\d\d)(?=$|[_-])/g;
-function tokens(label: string) {
+function tokens(label: string, placement = false) {
   if (!/^[a-z][a-z0-9_-]{0,47}$/.test(label) || /^(https?|www|pi|ch|sess|ord|order|cs|cus|evt|tok)[_-]|[a-f0-9]{24}/.test(label)) return null;
   let dates = 0;
   const rest = label.replace(dateToken, (raw, prefix, y, _sep, m, d) => {
@@ -58,7 +58,7 @@ function tokens(label: string) {
   if (dates > 1 || /\d(?:[_-]*\d){6}/.test(rest) || parts.some(p => !p || /^\d{5,}$/.test(p))) return null;
   if (['ds','re'].includes(parts[0])) {
     parts.shift();
-    if (!parts.length || !vocabulary.has(parts[0])) return null;
+    if (!parts.length || !(placement ? placementWords.includes(parts[0]) : vocabulary.has(parts[0]))) return null;
   }
   return parts;
 }
@@ -67,7 +67,7 @@ export const reservedPlacements = ['bio_hub', 'bio_hub_deposit', 'bio_hub_letter
 /** Public publishing codes only: no arbitrary labels, digests or private identifiers. */
 export function isPublicPlacement(value: string): boolean {
   if (reservedPlacements.includes(value)) return true;
-  const parts = tokens(value);
+  const parts = tokens(value, true);
   return !!parts && parts.every(p => placementWords.includes(p) || p === 'date' || /^(?:v|cta)?\d{1,4}$/.test(p));
 }
 const placementLabel = (value: string | null) => value && isPublicPlacement(value) ? value : label(value);

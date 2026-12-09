@@ -35,6 +35,14 @@ export function readIgState(sessionId?: string): IgState | null {
   } catch { return null; }
 }
 export function saveIgState(state: IgState) { try { sessionStorage.setItem(IG_KEY, JSON.stringify(state)); return true; } catch { return false; } }
+function cleanIgCampaign(q: URLSearchParams, content: string) {
+  return [...q].length === 4 && q.get('utm_source') === 'instagram' && q.get('utm_medium') === 'organic_social' &&
+    q.get('utm_campaign') === 'docketstamp_launch' && q.get('utm_content') === content;
+}
+/** Only the shared bio link and bare hub depend on hub observation. Keep other campaigns independent. */
+export function isIgHubLanding(path: string, search: string): boolean {
+  return path === '/ig' && (!search || cleanIgCampaign(new URLSearchParams(search), 'bio_hub'));
+}
 export function igInitialTouch(state: IgState): AcquisitionTouch | null {
   if (state.arrival !== 'eligible') return null;
   return { touchId: 'touch_' + state.sessionId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
@@ -47,8 +55,7 @@ export function applyIgNavigation(current: AcquisitionTouch | null, sessionId: s
   const state = readIgState(sessionId);
   if (!state || state.arrival !== 'eligible' || !eligibleIgTouch(current)) return { current, continuous: false };
   const q = new URLSearchParams(search);
-  const clean = (content: string) => [...q].length === 4 && q.getAll('utm_source').length === 1 && q.get('utm_source') === 'instagram' &&
-    q.get('utm_medium') === 'organic_social' && q.get('utm_campaign') === 'docketstamp_launch' && q.get('utm_content') === content;
+  const clean = (content: string) => cleanIgCampaign(q, content);
   const transition = state.transition;
   // Strip the timestamp before strict choice validation.
   const choice = transition ? (({ at, ...rest }) => IgChoiceSchema.safeParse(rest))(transition) : null;

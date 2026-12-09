@@ -27,7 +27,9 @@ export function igReport(range: Range, evidence: Evidence, reader: Reader, envir
     gaps.push({ start: new Date(Math.max(range.start, Date.parse(g.start))).toISOString(), end: new Date(Math.min(range.end, Date.parse(g.end))).toISOString(), reason: 'recorded_outage' });
   if (evidence.igFailure) gaps.push({ start: new Date(range.start).toISOString(), end: new Date(range.end).toISOString(), reason: 'source_unavailable' });
   const rows = [];
-  const issues = { inconsistent_sessions: 0, missing_selection_events: 0 };
+  const issues = { inconsistent_sessions: 0, missing_selection_events: 0,
+    missing_projections: evidence.igMissingProjections ?? (evidence.igJoinFailure ? null : 0),
+    invalid_projections: evidence.igInvalidProjections ?? (evidence.igJoinFailure ? null : 0) };
   const events = new Map((evidence.igEvents || []).map(e => [e.eventId, e]));
   const classification = environment === 'production' ? 'customer' : 'automated_test';
   const cohorts = byDay(evidence.igCohorts || [], p => p.firstViewAt);

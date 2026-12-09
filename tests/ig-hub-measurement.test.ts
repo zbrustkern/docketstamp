@@ -186,6 +186,64 @@ test('bare hub stays bare; missing continuity, expiry, ambiguous tags and storag
   }
 });
 
+test('restricted hub landings count only the tagged destination and never create a hub marker',async()=>{
+  for (const mode of ['gpc','google','marketing','local-blocked','session-blocked','hub-write-blocked']) {
+    const b=browser(), originalFetch=globalThis.fetch;
+    try {
+      const blocked=()=>{throw Error('storage blocked')};
+      if(mode==='gpc') (navigator as any).globalPrivacyControl=true;
+      if(mode==='google') b.local.setItem('docketstamp_google_measurement_denied_v1','1');
+      if(mode==='marketing') b.local.setItem('docketstamp_marketing_consent_v1','denied');
+      if(mode==='local-blocked') b.local.getItem=b.local.setItem=blocked;
+      if(mode==='session-blocked') b.session.getItem=b.session.setItem=blocked;
+      if(mode==='hub-write-blocked') {
+        const write=b.session.setItem;
+        b.session.setItem=(key,value)=>{if(key===IG_KEY)blocked();write(key,value)};
+      }
+      const sent:any[]=[];
+      globalThis.fetch=async(_url,init)=>{sent.push(JSON.parse(String(init?.body)));return new Response('',{status:201})};
+      const visit=()=>{
+        adoptIgCapture();
+        const result=captureCurrentAcquisition();
+        emitBusinessEvent({eventName:'entry_viewed',entrySurface:'public_information',logicalKey:'session-entry'});
+        return result;
+      };
+      installIgEarly(placementWords,['/letters',destination]);
+      const hub=visit();
+      assert.equal(hub.snapshot.currentSession,null,mode);
+      assert(!b.local.data.has(FIRST_KEY),mode);
+      b.tap();
+      assert(!b.session.data.has(IG_KEY),mode);
+      b.setLocation(destination,params('deposit_carousel'));
+      const arrival=visit();
+      assert.equal(arrival.snapshot.currentSession?.social?.landing,destination,mode);
+      assert.deepEqual(arrival.rawClicks,[],mode);
+      (navigator as any).onLine=true;
+      await flushBusinessEventQueue();
+      assert.deepEqual(sent.map(e=>e.eventName),['entry_viewed'],mode);
+      assert.equal(sent[0].acquisitionV2.currentSession.social.content,'deposit_carousel',mode);
+      assert.equal(sent[0].acquisitionV2.firstObserved.social.landing,destination,mode);
+    }finally{globalThis.fetch=originalFetch;b.restore()}
+  }
+});
+test('restricted hub fallback leaves separate campaigns and ordinary entries measurable without click IDs',()=>{
+  const b=browser();try {
+    (navigator as any).globalPrivacyControl=true;
+    b.setLocation('/ig',params().replace('instagram','facebook')+'&gclid=synthetic-ad-id');
+    adoptIgCapture();
+    const first=captureCurrentAcquisition();
+    assert.deepEqual(first.rawClicks,[]);
+    assert.deepEqual(first.snapshot.currentSession?.clicks,[]);
+    emitBusinessEvent({eventName:'entry_viewed',entrySurface:'public_information',logicalKey:'session-entry'});
+    const rows=JSON.parse(b.session.getItem('docketstamp_business_events_v1')!);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].envelope.acquisitionV2.currentSession.social.source,'facebook');
+    assert(!JSON.stringify(rows).includes('synthetic-ad-id'));
+    b.setLocation('/ig',params());
+    assert.equal(captureCurrentAcquisition().snapshot.currentSession?.sessionId,first.snapshot.currentSession?.sessionId);
+  }finally{b.restore()}
+});
+
 test('accepted transaction deduplicates evidence and projection; reordered pin and click joins retain one visit',async()=>{
   const sid='sess_transaction_'+crypto.randomUUID();const s=state(sid);const snapshot=acq(s);
   const observations=[event('ig_hub_pinned',choice(2,'lease_tips'),'2026-12-09T06:00:01Z','pin_'+sid),event('ig_hub_selected',choice(2,'lease_tips'),'2026-12-09T06:00:00Z','click_'+sid),event('ig_hub_viewed',viewProps,at,'view_'+sid)];
@@ -345,4 +403,22 @@ test('tap on an expired open hub follows ordinary tagged arrival without synthes
     const rows=JSON.parse(b.session.getItem('docketstamp_business_events_v1')!);
     assert.equal(rows.filter((r:any)=>r.envelope.eventName==='ig_hub_viewed').length,1);
   }finally{b.restore()}
+});
+
+test('prefixed creative names agree before hydration and at ingestion without expanding campaign vocabulary',()=>{
+  for(const [content,accepted] of [['ds_certified',true],['re_deadline',true],['ds_20261208',false],['re_123',false],['ds_private_name',false]] as const){
+    const b=browser();
+    try {
+      installIgEarly(placementWords,['/letters',destination]);
+      b.tap(content);
+      const selected=JSON.parse(b.session.getItem(IG_KEY)!).transition;
+      assert.equal(!!selected,accepted,content);
+      assert.equal(isPublicPlacement(content),accepted,content);
+      if(accepted) {
+        assert.equal(selected.content,content);
+        assert.equal((socialTouch('/ig',new URLSearchParams(params(content))) as any).content,content);
+        assert.notEqual((socialTouch('/ig',new URLSearchParams({utm_source:'instagram',utm_campaign:content})) as any).campaign,content);
+      }
+    } finally { b.restore(); }
+  }
 });

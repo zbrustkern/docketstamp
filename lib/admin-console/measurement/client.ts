@@ -3,7 +3,7 @@
 import { AttributionTouchSchema, EventEnvelopeSchema } from '@/lib/admin-console/contracts';
 import { readAttributionLedger } from './attribution';
 import { FIRST_KEY, pinCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
-import { igInitialTouch, readIgState, saveIgState, igClientAllowed } from '@/lib/social/ig-state';
+import { igInitialTouch, isIgHubLanding, readIgState, saveIgState, igClientAllowed } from '@/lib/social/ig-state';
 import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
 import { installIgEarly } from '@/lib/social/ig-early';
 import { placementWords, jobs } from '@/lib/stats/social-touch';
@@ -398,12 +398,17 @@ export function emitBusinessEvent(params: Parameters<typeof eventForMilestone>[0
   if (typeof window === 'undefined') return;
   try {
     drainIgObservations();
+    if (params.eventName === 'entry_viewed') {
+      const hub = readIgState(getBusinessSessionId());
+      // A restricted or storage-blocked visit cannot link two entries. Keep the
+      // destination's ordinary entry and never enqueue a separate hub milestone.
+      if (hub?.entryQueued || (!hub && isIgHubLanding(window.location?.pathname, window.location?.search))) {
+        void flushBusinessEventQueue(); return;
+      }
+    }
     if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) { pinCurrentAcquisition(); drainIgObservations(); }
     const envelope = compactEventForTransport(eventForMilestone(params));
     if (!envelope) return;
-    if (params.eventName === 'entry_viewed' && readIgState(getBusinessSessionId())?.entryQueued) {
-      void flushBusinessEventQueue(); return;
-    }
     const queue = readQueue();
     if (queue.some((item) => (item.envelope as { eventId?: string })?.eventId === envelope.eventId)) {
       void flushBusinessEventQueue();

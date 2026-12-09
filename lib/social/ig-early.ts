@@ -23,7 +23,10 @@ export function installIgEarly(words: string[], paths: string[]) {
       dates++; return prefix + 'date';
     });
     const parts = rest.split(/[_-]/);
-    if (['ds','re'].includes(parts[0])) parts.shift();
+    if (['ds','re'].includes(parts[0])) {
+      parts.shift();
+      if (!words.includes(parts[0])) return false;
+    }
     return dates <= 1 && !/\d(?:[_-]*\d){6}/.test(rest) && parts.length > 0 &&
       parts.every(p => words.includes(p) || p === 'date' || /^(?:v|cta)?\d{1,4}$/.test(p));
   };
