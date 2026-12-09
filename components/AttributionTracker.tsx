@@ -5,7 +5,7 @@ import { trackMetaPageView } from '@/lib/meta-ads';
 import type { OrderAttribution } from '@/lib/types';
 import { acquisitionSurface } from '@/lib/acquisition';
 import { captureCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
-import { emitBusinessEvent } from '@/lib/admin-console/measurement/client';
+import { adoptIgCapture, emitBusinessEvent } from '@/lib/admin-console/measurement/client';
 
 export const ATTRIBUTION_STORAGE_KEY = 'docketstamp_order_attribution_v1';
 export const LEGACY_ATTRIBUTION_STORAGE_KEY = "smn_attribution";
@@ -24,6 +24,7 @@ function Tracker() {
   }, [pathname]);
   const search = useSearchParams();
   useEffect(() => {
+    adoptIgCapture();
     const surface = acquisitionSurface(pathname);
     if (!surface) return;
     captureCurrentAcquisition();

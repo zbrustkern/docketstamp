@@ -1,5 +1,6 @@
 {
   "indexes": [
+    {"collectionGroup": "ig_hub_sessions_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "environment", "order": "ASCENDING"}, {"fieldPath": "firstViewAt", "order": "ASCENDING"}]},
     {"collectionGroup": "business_events_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "environment", "order": "ASCENDING"}, {"fieldPath": "eventName", "order": "ASCENDING"}, {"fieldPath": "occurredAt", "order": "ASCENDING"}]},
     {"collectionGroup": "payment_facts_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "environment", "order": "ASCENDING"}, {"fieldPath": "kind", "order": "ASCENDING"}, {"fieldPath": "effectiveAt", "order": "ASCENDING"}]},
     {"collectionGroup": "free_authorizations_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "environment", "order": "ASCENDING"}, {"fieldPath": "authorizedAt", "order": "ASCENDING"}]},
@@ -14,5 +15,9 @@
     {"collectionGroup": "business_outbox_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "kind", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "ASCENDING"}]},
     {"collectionGroup": "payment_facts_v1", "queryScope": "COLLECTION", "fields": [{"fieldPath": "environment", "order": "ASCENDING"}, {"fieldPath": "orderId", "order": "ASCENDING"}]}
   ],
-  "fieldOverrides": [{ "collectionGroup": "acquisition_click_evidence_v2", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }]
+  "fieldOverrides": [
+    {"collectionGroup": "ig_hub_assets_v1", "fieldPath": "payload", "indexes": []},
+    {"collectionGroup": "ig_hub_assets_v1", "fieldPath": "expiresAt", "ttl": true, "indexes": []},
+    {"collectionGroup": "ig_hub_revisions_v1", "fieldPath": "expiresAt", "ttl": true, "indexes": []},
+    { "collectionGroup": "acquisition_click_evidence_v2", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }]
 }

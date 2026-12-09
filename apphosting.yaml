@@ -11,6 +11,12 @@ runConfig:
 # Environment variables and Cloud Secret Manager bindings
 # Secrets are managed via Google Cloud Secret Manager and never committed to git.
 env:
+  - variable: NEXT_PUBLIC_ENVIRONMENT
+    value: production
+    availability:
+      - BUILD
+      - RUNTIME
+
   - variable: GOOGLE_ENHANCED_WEB_PURCHASES
     value: "true"
     availability:

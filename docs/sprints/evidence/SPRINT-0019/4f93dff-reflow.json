@@ -1,0 +1,90 @@
+[
+  {
+    "engine": "chromium",
+    "width": 320,
+    "scale": 100,
+    "viewport": 320,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 2,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "chromium",
+    "width": 320,
+    "scale": 200,
+    "viewport": 320,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 1,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "scale": 100,
+    "viewport": 390,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 2,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "scale": 200,
+    "viewport": 390,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 1,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "webkit",
+    "width": 320,
+    "scale": 100,
+    "viewport": 320,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 2,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "webkit",
+    "width": 320,
+    "scale": 200,
+    "viewport": 320,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 1,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "scale": 100,
+    "viewport": 390,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 2,
+    "targetSize": true,
+    "contained": true
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "scale": 200,
+    "viewport": 390,
+    "buttons": 2,
+    "tiles": 9,
+    "columns": 1,
+    "targetSize": true,
+    "contained": true
+  }
+]

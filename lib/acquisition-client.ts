@@ -1,4 +1,5 @@
 'use client';
+import { applyIgNavigation, clearIgState, igInitialTouch, isIgHubLanding, pinIgAcquisition, readIgState } from './social/ig-state';
 import { acquisitionSurface, observeAcquisition, sanitizeAcquisition, sanitizeRawClicks, type AcquisitionSnapshot, type RawClick } from './acquisition';
 import { getBusinessSessionId } from './admin-console/measurement/session';
 
@@ -7,6 +8,7 @@ export const CURRENT_KEY = 'docketstamp_current_touch_v2';
 export const GOOGLE_MEASUREMENT_DENIED_KEY = 'docketstamp_google_measurement_denied_v1';
 export const GOOGLE_OFFLINE_PREFERENCE_KEY = 'docketstamp_google_offline_preference_set_v1';
 export function clearStoredAcquisitionEvidence(blockFutureCapture = false): void {
+  if (blockFutureCapture) clearIgState();
   const clearRaw = (stored: Stored | null): Stored | null => stored ? {
     snapshot: { ...stored.snapshot, firstObserved: stored.snapshot.firstObserved ? { ...stored.snapshot.firstObserved, clicks: [] } : null, currentSession: stored.snapshot.currentSession ? { ...stored.snapshot.currentSession, clicks: [] } : null },
     rawClicks: [],
@@ -70,6 +72,14 @@ export function captureCurrentAcquisition(): Stored {
   let sessionId = getBusinessSessionId();
   const prior = read(CURRENT_KEY) || memory;
   const priorSnapshot = sanitizeAcquisition(prior?.snapshot, sessionId, now);
+  const hub = readIgState(sessionId);
+  // Without consent or tab continuity the destination is the first measurable arrival.
+  // Do not persist a competing hub touch or rotate an existing campaign here.
+  if (!hub && isIgHubLanding(path, window.location.search)) return readCurrentAcquisition();
+  if (!priorSnapshot.currentSession && hub) {
+    priorSnapshot.currentSession = igInitialTouch(hub);
+    priorSnapshot.firstObserved ||= priorSnapshot.currentSession;
+  }
   const firstStore = read(FIRST_KEY, true);
   const first = sanitizeAcquisition(firstStore?.snapshot, undefined, now).firstObserved || priorSnapshot.firstObserved;
   const observation = observeAcquisition({ path, search: window.location.search, referrer: observedDocument ? undefined : document.referrer, origin: window.location.origin, sessionId, surface, now, touchId: `touch_${crypto.randomUUID()}`, restricted: restricted() });
@@ -81,7 +91,11 @@ export function captureCurrentAcquisition(): Stored {
   ]);
   const explicitCampaign = observation.touch?.social?.state === 'tagged' || observation.touch?.social?.state === 'other' || observation.touch?.evidence === 'campaign_parameters' || observation.touch?.evidence === 'click_identifier';
   let current = priorSnapshot.currentSession;
-  if (current && observation.touch && evidenceKey(current) !== evidenceKey(observation.touch) && (isNewArrival || explicitCampaign)) {
+  const hubNavigation = applyIgNavigation(current, sessionId, path, window.location.search,
+    observedDocument || navigation?.type === 'reload' || navigation?.type === 'back_forward');
+  current = hubNavigation.current;
+  if (!hubNavigation.continuous && current && observation.touch && evidenceKey(current) !== evidenceKey(observation.touch) && (isNewArrival || explicitCampaign)) {
+    clearIgState();
     sessionId = getBusinessSessionId(true);
     current = null;
   }
@@ -109,5 +123,12 @@ export function captureCurrentAcquisition(): Stored {
   if (!localOk || !sessionOk) snapshot.missingReasons.push('storage_unavailable');
   memory = result;
   write(CURRENT_KEY, result);
+  return result;
+}
+
+/** Pin before the first edit/checkout event and before constructing a lock request. */
+export function pinCurrentAcquisition(): Stored {
+  const result = captureCurrentAcquisition();
+  pinIgAcquisition(result.snapshot.currentSession);
   return result;
 }

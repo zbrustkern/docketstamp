@@ -42,7 +42,7 @@ export function acquisitionSurface(path: string): AcquisitionTouch['entrySurface
   if (path.startsWith('/notices/')) return 'notice_workspace';
   if (path === '/companies') return 'company_directory';
   if (path === '/letters') return 'notice_directory';
-  if (path === '/pricing' || path === '/how-it-works') return 'public_information';
+  if (path === '/ig' || path === '/pricing' || path === '/how-it-works') return 'public_information';
   return null;
 }
 

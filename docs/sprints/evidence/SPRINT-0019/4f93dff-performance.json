@@ -1,0 +1,43 @@
+{
+  "browser": "158.0.8127.108",
+  "viewport": 390,
+  "profile": "10 Mbps down, 5 Mbps up, 80 ms latency, fresh contexts, disabled cache",
+  "runs": [
+    {
+      "ctaMs": 586,
+      "lcpMs": 608,
+      "cls": 0,
+      "bytes": 537830,
+      "tiles": 9
+    },
+    {
+      "ctaMs": 622,
+      "lcpMs": 636,
+      "cls": 0,
+      "bytes": 537830,
+      "tiles": 9
+    },
+    {
+      "ctaMs": 606,
+      "lcpMs": 616,
+      "cls": 0,
+      "bytes": 537830,
+      "tiles": 9
+    },
+    {
+      "ctaMs": 701,
+      "lcpMs": 724,
+      "cls": 0,
+      "bytes": 537830,
+      "tiles": 9
+    },
+    {
+      "ctaMs": 579,
+      "lcpMs": 588,
+      "cls": 0,
+      "bytes": 537830,
+      "tiles": 9
+    }
+  ],
+  "medianCtaMs": 606
+}

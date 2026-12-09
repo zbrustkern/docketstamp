@@ -1,5 +1,8 @@
+import { igReport } from './ig-report';
+import { resolvedIgContent, type IgProjection } from '../social/ig-projection';
+import { igEnabled } from '../social/ig-enabled';
 import { orderMailTier } from '../admin-console/finance/mail-tier';
-import { publicLabel, SocialSchema, template, templateFor } from './social-touch';
+import { isPublicPlacement, publicLabel, SocialSchema, template, templateFor } from './social-touch';
 
 export const timezone = 'America/Chicago';
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short' });
@@ -24,8 +27,11 @@ export type Evidence = {
   events: RecordData[]; facts: RecordData[]; free: RecordData[];
   orders: Map<string, RecordData>; overrides: Map<string,string>;
   reconciledThrough: string | null; financialFailure?: boolean;
+  igEvents?: RecordData[]; igCohorts?: IgProjection[]; igProjections?: Map<string, IgProjection>;
+  igMissingProjections?: number; igInvalidProjections?: number;
+  igFailure?: boolean; igJoinFailure?: boolean; asOf?: number;
 };
-export type Reader = { reliableSince?: string; campaigns?: string[]; placements?: string[] };
+export type Reader = { reliableSince?: string; campaigns?: string[]; placements?: string[]; igHubReliableSince?: string; igHubOutages?: { start: string; end: string }[] };
 const tierNames = ['first_class','certified','certified_return_receipt'] as const;
 
 function dimensions(record: RecordData, reader: Reader) {
@@ -42,6 +48,23 @@ function dimensions(record: RecordData, reader: Reader) {
     template_slug: template(record.noticeType ?? record.noticeId) ?? (link ? templateFor(link.landing) : null),
   };
 }
+// The query projects only currentSession.social. Use the same predicate before
+// spending a document read and before replacing an entry's original placement.
+export function isHubEntry(record: RecordData, environment: string) {
+  const social = record.acquisitionV2?.currentSession?.social;
+  return record.environment === environment && record.emitter === 'client' && record.eventName === 'entry_viewed' &&
+    record.classification?.primary === (environment === 'production' ? 'customer' : 'automated_test') &&
+    typeof record.sessionId === 'string' && record.sessionId.length > 0 && record.sessionId.length <= 160 &&
+    social?.landing === '/ig' && social.state === 'tagged' && social.content === 'bio_hub' &&
+    social.source === 'instagram' && social.medium === 'organic_social' && social.campaign === 'docketstamp_launch' && !social.conflict;
+}
+export function resolveHubEntry(record: RecordData, projection?: IgProjection): RecordData {
+  if (!projection || !isHubEntry(record, record.environment)) return record;
+  const social = record.acquisitionV2.currentSession.social;
+  const content = resolvedIgContent(projection);
+  return content && isPublicPlacement(content) ? { ...record, acquisitionV2: { ...record.acquisitionV2,
+    currentSession: { ...record.acquisitionV2.currentSession, social: { ...social, content } } } } : record;
+}
 function emptyRow(day: string, dims: ReturnType<typeof dimensions>) {
   return { day, ...dims, sessions: 0, draft_starts: 0, checkout_starts: 0, paid_mailings: 0,
     paid_by_tier: { first_class: 0, certified: 0, certified_return_receipt: 0 },
@@ -56,6 +79,7 @@ function coverage(range: Range, cutoff: number) {
 }
 
 export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string) {
+  const hubEnabled = igEnabled(environment);
   const cutoff = Date.parse(reader.reliableSince || '');
   const problems = { invalid_money: 0, ambiguous_capture: 0, unverified_classification: 0,
     adjustment_mismatch: 0, free_authority_mismatch: 0, source_unavailable: Number(!!evidence.financialFailure) };
@@ -82,10 +106,15 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
   const inWindow = (s: string) => Date.parse(s) >= range.start && Date.parse(s) < range.end;
   const seen = new Set<string>();
   const metrics = new Map([['entry_viewed','sessions'], ['draft_edit_started','draft_starts'], ['checkout_viewed','checkout_starts']] as const);
-  for (const e of evidence.events.slice().sort((a,b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))) {
+  for (let e of evidence.events.slice().sort((a,b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || String(a.eventId).localeCompare(String(b.eventId)))) {
     const metric = metrics.get(e.eventName);
     if (!metric || !e.sessionId || !inWindow(e.occurredAt) || e.environment !== environment || e.emitter !== 'client' ||
       e.classification?.primary !== (environment === 'production' ? 'customer' : 'automated_test')) continue;
+    if (hubEnabled && e.eventName === 'entry_viewed') {
+      const projection = evidence.igProjections?.get(e.sessionId);
+      if (projection?.environment === environment && projection.classification === e.classification.primary)
+        e = resolveHubEntry(e, projection);
+    }
     const dims = dimensions(e, reader);
     if (dims.bucket !== 'campaign') continue;
     const key = JSON.stringify([metric,e.sessionId,metric === 'sessions' ? null : dims.template_slug]);
@@ -166,6 +195,9 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     row(auth.authorizedAt, order).excluded_free++;
   }
   const status = coverage(range, cutoff);
+  const hub = igReport(range, hubEnabled ? evidence : { ...evidence, igEvents: [], igCohorts: [], igFailure: true }, reader, environment, evidence.asOf ?? Date.now());
+  const attributionStatus = hubEnabled && evidence.igJoinFailure ? { ...status, status: status.status === 'unavailable' ? 'unavailable' : 'partial', gaps: [...status.gaps,
+    { start: new Date(range.start).toISOString(), end: new Date(range.end).toISOString(), reason: 'ig_join_unavailable' }] } : status;
   const incomplete = Object.values(problems).some(Boolean);
   function project(source: typeof rows) {
     return [...source.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([,r]) => {
@@ -179,7 +211,8 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     });
   }
   return { since: range.since, until: range.until, timezone, environment, attribution_model: 'current_session',
-    coverage: { sessions: status, draft_starts: status, checkout_starts: status,
+    ig_hub: hub.rows,
+    coverage: { ig_hub: hub.coverage, sessions: attributionStatus, draft_starts: status, checkout_starts: status,
       orders: { ...status, status: incomplete ? (evidence.financialFailure ? 'unavailable' : 'partial') : status.status,
         issues: problems }, tag_issues: redacted, payments_reconciled_through: evidence.reconciledThrough },
     rows: project(rows),

@@ -33,7 +33,7 @@ export function templateFor(path: string) {
   if (kind === 'send' && Object.hasOwn(jobs, slug)) return jobs[slug];
   return kind === 'notices' ? (slugs.has(slug) ? slug : aliases.get(slug) ?? null) : null;
 }
-export const publicPath = (path: string) => ['/', '/letters', '/companies'].includes(path) ||
+export const publicPath = (path: string) => ['/', '/letters', '/companies', '/ig'].includes(path) ||
   (/^\/(send|notices)\/[a-z0-9-]+$/.test(path) && !!templateFor(path));
 export const template = (value: unknown) => typeof value === 'string' && slugs.has(value) ? value : null;
 
@@ -45,7 +45,7 @@ const vocabulary = new Set(('bio link profile links deposit security landlord te
   'test pinned page button cta comment group caption highlight highlights docketstamp hook ugc short creator broad retargeting ' +
   'jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december').split(' '));
 const dateToken = /(^|[_-])(20\d{2})(-?)(\d\d)\3(\d\d)(?=$|[_-])/g;
-function tokens(label: string) {
+function tokens(label: string, placement = false) {
   if (!/^[a-z][a-z0-9_-]{0,47}$/.test(label) || /^(https?|www|pi|ch|sess|ord|order|cs|cus|evt|tok)[_-]|[a-f0-9]{24}/.test(label)) return null;
   let dates = 0;
   const rest = label.replace(dateToken, (raw, prefix, y, _sep, m, d) => {
@@ -58,10 +58,19 @@ function tokens(label: string) {
   if (dates > 1 || /\d(?:[_-]*\d){6}/.test(rest) || parts.some(p => !p || /^\d{5,}$/.test(p))) return null;
   if (['ds','re'].includes(parts[0])) {
     parts.shift();
-    if (!parts.length || !vocabulary.has(parts[0])) return null;
+    if (!parts.length || !(placement ? placementWords.includes(parts[0]) : vocabulary.has(parts[0]))) return null;
   }
   return parts;
 }
+export const placementWords = [...vocabulary, 'deadline', 'certified', 'mail', 'lease', 'warranty', 'checklist', 'guide', 'tips'];
+export const reservedPlacements = ['bio_hub', 'bio_hub_deposit', 'bio_hub_letters'];
+/** Public publishing codes only: no arbitrary labels, digests or private identifiers. */
+export function isPublicPlacement(value: string): boolean {
+  if (reservedPlacements.includes(value)) return true;
+  const parts = tokens(value, true);
+  return !!parts && parts.every(p => placementWords.includes(p) || p === 'date' || /^(?:v|cta)?\d{1,4}$/.test(p));
+}
+const placementLabel = (value: string | null) => value && isPublicPlacement(value) ? value : label(value);
 const digest = (s: string) => bytesToHex(sha256(s));
 function label(value: string | null) {
   if (!value) return null;
@@ -82,7 +91,7 @@ const paid = ['paid_social','paid','cpc','ppc','social_paid','meta_ads','paid_me
 export const isPaidSocial = (m?: string) => paid.some(v => v === m);
 const medium = z.enum(['organic_social','social','unknown',...paid]);
 export const SocialSchema = z.discriminatedUnion('state', [
-  z.object({ state: z.literal('tagged'), landing, source, medium, campaign: code, content: code,
+  z.object({ state: z.literal('tagged'), landing, source, medium, campaign: code, content: z.string().max(69).nullable().transform(placementLabel),
     conflict: z.literal(true).optional() }),
   z.object({ state: z.literal('no_utm'), landing }),
   z.object({ state: z.literal('other'), landing }),
@@ -108,7 +117,7 @@ export function socialTouch(path: string | undefined, params: URLSearchParams): 
     return [...values][0] ?? null;
   };
   const m = medium.safeParse(get('utm_medium'));
-  const campaign = label(get('utm_campaign')), content = label(get('utm_content'));
+  const campaign = label(get('utm_campaign')), content = placementLabel(get('utm_content'));
   return { state: 'tagged', landing: path, source: new Set(sources).size === 1 ? sources[0]! : 'unknown',
     medium: m.success ? m.data : 'unknown', campaign, content, ...(conflict ? { conflict: true as const } : {}) };
 }

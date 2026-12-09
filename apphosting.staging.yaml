@@ -11,6 +11,12 @@ runConfig:
 
 # Environment variables and Cloud Secret Manager bindings for Staging
 env:
+  - variable: NEXT_PUBLIC_ENVIRONMENT
+    value: staging
+    availability:
+      - BUILD
+      - RUNTIME
+
   - variable: GOOGLE_ENHANCED_WEB_PURCHASES
     value: "false"
     availability:
