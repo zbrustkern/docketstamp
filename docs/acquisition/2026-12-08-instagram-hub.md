@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-This release is staging only. Use [the test hub](https://staging.docketstamp.com/ig?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=bio_hub). Zeke owns publication approval, environment access and rollback. Muse supplies reviewed public art and editorial copy. Leave the existing direct deposit profile link and Facebook campaigns untouched.
+Zeke approved production deployment with the Instagram profile change held separately. Use [the test hub](https://staging.docketstamp.com/ig?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=bio_hub). For production use [the live manifest](https://docketstamp.com/api/social/ig-hub), [image upload](https://docketstamp.com/api/social/ig-hub/images) and [social report](https://docketstamp.com/api/stats/social) with the corresponding production-only credentials. Zeke owns publication approval, environment access and rollback. Muse supplies reviewed public art and editorial copy. Leave the existing direct deposit profile link and Facebook campaigns untouched.
 
 ## Publish a post
 
@@ -36,7 +36,7 @@ With GPC, denied marketing or ad measurement, or unavailable hub storage, the sh
 
 Under `coverage.ig_hub.issues`, `missing_projections` counts distinct eligible entries with no matching session record. `invalid_projections` covers mismatches, stale or inconsistent evidence. These retain the original entry label. Investigate sustained increases separately from `ig_join_unavailable`, which indicates a read or budget failure and can degrade session coverage. Ignore bots and unrelated arrivals for these joins.
 
-## Operator recovery on staging
+## Operator recovery
 
 Use the operator’s staging credentials outside the web app. Pause publishing, record the current GET ETag and compare the immediately preceding protected list with the desired recovery. For ETag `"5"`, the dry run is
 
@@ -45,12 +45,19 @@ ENVIRONMENT=staging FIREBASE_PROJECT_ID=docketstamp-staging GOOGLE_CLOUD_PROJECT
   node --import tsx scripts/ig-rollback.ts --environment staging --project docketstamp-staging --expected-revision r5
 ```
 
-Replace `r5` with the actual current revision. Confirm the previous revision and count. Repeat with `--apply` only for that same reviewed current revision. Verify a new ETag, all restored tiles and images and the public page before resuming publication. If the command fails, read back before retrying. A stale revision needs fresh review. The operator can restore only the complete previous protected list, including retired placements. The publisher cannot do this. The CLI rejects production.
+Replace `r5` with the actual current revision. Confirm the previous revision and count. Repeat with `--apply` only for that same reviewed current revision. Verify a new ETag, all restored tiles and images and the public page before resuming publication. If the command fails, read back before retrying. A stale revision needs fresh review. The operator can restore only the complete previous protected list, including retired placements. The publisher cannot do this. For production recovery, use the production operator identity with all matching flags. Substitute the current production revision before the dry run.
+
+```sh
+NODE_ENV=production ENVIRONMENT=production FIREBASE_PROJECT_ID=docketstamp GOOGLE_CLOUD_PROJECT=docketstamp \
+  node --import tsx scripts/ig-rollback.ts --environment production --project docketstamp --expected-revision rN
+```
+
+At revision 1 no nonempty prior list exists. Use a corrected conditional publisher update or disable the hub if necessary. Never copy a staging snapshot into production.
 
 ## Operations
 
 - Check the environment in Firebase before any change. Verify the cohort composite index, both TTL policies and the payload indexing exemption. Firestore client access remains denied. Never transfer staging keys or staging dates into production.
 - Use distinct random 32-byte base64url credentials. Store only SHA-256 hex digests under `ig_hub_publishers_v1/{environment}` and `social_readers_v1/{environment}`. Set `enabled: false` to revoke, rotate to a fresh digest and verify that the old credential fails. Change only the publisher record to rotate a publishing key.
 - After a verified capture, set only the reader’s `igHubReliableSince` ISO UTC field. Preserve `reliableSince`. Record outages in `igHubOutages` as UTC start/end pairs. Keep unknown counts unavailable during gaps.
-- For a bad edit, disable the publisher first. Inspect the previous protected manifest at `ig_hub_v1/{environment}.previous`. Use an authorized operator transaction to republish that exact validated list at a new revision, retaining historical revisions and reservations. A retired code is intentionally unavailable through publisher PUT. For urgent withdrawal disable the route with `IG_HUB_DISABLED=true` on staging or restore the prior staging build. Never point a rollback at production. Existing immutable image caches can persist for one day. If the link ever goes live, restore the previous bio target until verified.
-- Before any future production rollout, obtain Zeke’s approval after independent review. Preserve the existing reader credential and original cutover. Verify the production cohort index is READY, both TTL policies are active and the image payload is exempt from indexing. Explicitly configure the production environment and enable the feature and operator recovery only in a reviewed release. Verify isolation and real capture, set the separate hub cutover, repeat the hosted checks, then transfer only the new publisher credential through Muse’s secure form and give Zeke the verified URLs and UTC cutover. No production change is included here.
+- For a bad edit, disable the publisher first. Inspect the previous protected manifest at `ig_hub_v1/{environment}.previous`. Use an authorized operator transaction to republish that exact validated list at a new revision, retaining historical revisions and reservations. A retired code is intentionally unavailable through publisher PUT. For urgent withdrawal disable the route with `IG_HUB_DISABLED=true` in the affected runtime or restore the prior verified build for that same environment. Existing immutable image caches can persist for one day. If the link ever goes live, restore the previous bio target until verified.
+- For production follow the approved release scope. Preserve the existing reader credential and original cutover. Verify the production cohort index is READY, both TTL policies are active and the image payload is exempt from indexing. Explicitly configure the production environment and enable the feature and operator recovery only in a reviewed release. Verify isolation and real capture, set the separate hub cutover, repeat the hosted checks, then transfer only the new publisher credential through Muse’s secure form and give Zeke the verified URLs and UTC cutover. Hold the profile change until Zeke clears the device test and approves the swap.

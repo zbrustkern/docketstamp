@@ -6,16 +6,8 @@ import { getPolicyDocument, policyToPublicEntry } from '../template-policy-store
 import { ALL_NOTICE_CARTRIDGES } from '../../src/lib/docket/notices';
 import { getPubliclyEligibleSlugs } from '../../src/lib/docket/template-policy';
 
-export const STAGING_PROJECT = 'docketstamp-staging';
-export function assertRollbackTarget(environment: string, project: string, runtime: Record<string, string | undefined> = process.env) {
-  if (environment !== 'staging' || project !== STAGING_PROJECT || runtime.ENVIRONMENT !== 'staging' ||
-      runtime.FIREBASE_PROJECT_ID !== STAGING_PROJECT ||
-      ['GOOGLE_CLOUD_PROJECT','GCLOUD_PROJECT','NEXT_PUBLIC_FIREBASE_PROJECT_ID'].some(k => runtime[k] && runtime[k] !== STAGING_PROJECT) ||
-      runtime.FIRESTORE_EMULATOR_HOST || runtime.FIREBASE_CONFIG ||
-      (runtime.NEXT_PUBLIC_APP_URL && new URL(runtime.NEXT_PUBLIC_APP_URL).hostname !== 'staging.docketstamp.com')) {
-    throw new Error('rollback_target_rejected');
-  }
-}
+import { assertRollbackTarget } from './ig-target';
+export { assertRollbackTarget };
 const revision = (v: unknown): v is string => typeof v === 'string' && /^r[1-9]\d{0,11}$/.test(v);
 type Manifest = { revision: string; tiles: Tile[] };
 const manifest = (data: any): Manifest => ({ revision: data.revision, tiles: data.tiles });
@@ -27,8 +19,8 @@ export async function rollbackPrevious(db: Firestore, options: {
   environment: string; project: string; expectedRevision: string; apply?: boolean;
 }) {
   assertRollbackTarget(options.environment, options.project);
-  if ((db as Firestore & {readonly projectId?: string}).projectId !== STAGING_PROJECT || !revision(options.expectedRevision)) throw new Error('rollback_target_rejected');
-  const ref = (collection: string, id: string) => db.collection(collection).doc('staging' + (id ? '_' + id : ''));
+  if ((db as Firestore & {readonly projectId?: string}).projectId !== options.project || !revision(options.expectedRevision)) throw new Error('rollback_target_rejected');
+  const ref = (collection: string, id: string) => db.collection(collection).doc(options.environment + (id ? '_' + id : ''));
   const head = ref('ig_hub_v1', '');
   return db.runTransaction(async tx => {
     const state = (await tx.get(head)).data();
@@ -42,9 +34,9 @@ export async function rollbackPrevious(db: Firestore, options: {
     requireProtected((await tx.get(oldRef)).data(), previous);
     requireProtected((await tx.get(currentRef)).data(), current);
     // Bind the canonical policy parser/evaluator to a transactional revision read.
-    const policySnap = await tx.get(db.collection('template_availability_v1').doc('policy_staging'));
+    const policySnap = await tx.get(db.collection('template_availability_v1').doc('policy_' + options.environment));
     const policy = await getPolicyDocument();
-    if (policy.environment !== 'staging' || (policySnap.exists ? policySnap.data()?.revision : 0) !== policy.revision)
+    if (policy.environment !== options.environment || (policySnap.exists ? policySnap.data()?.revision : 0) !== policy.revision)
       throw new Error('rollback_policy_changed');
     const paths = allowedPaths(getPubliclyEligibleSlugs({revision: policy.revision,
       templates: ALL_NOTICE_CARTRIDGES.map(n => policyToPublicEntry(n, policy))}));
@@ -77,7 +69,7 @@ export async function rollbackPrevious(db: Firestore, options: {
       tx.set(head, {...next, previous: current});
     }
     // Never return titles, placements, image IDs, payloads, or credentials.
-    return {mode: options.apply === true ? 'applied' : 'dry-run', environment: 'staging',
+    return {mode: options.apply === true ? 'applied' : 'dry-run', environment: options.environment,
       fromRevision: current.revision, restoredRevision: previous.revision, nextRevision: next.revision, tileCount: tiles.length};
   });
 }

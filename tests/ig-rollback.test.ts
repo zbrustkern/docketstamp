@@ -29,12 +29,17 @@ async function snapshot() {
   const names=['ig_hub_v1','ig_hub_revisions_v1','ig_hub_assets_v1','ig_hub_codes_v1'];
   return Promise.all(names.map(async name=>(await db.collection(name).get()).docs.map(d=>[d.id,d.data()])));
 }
-test('trusted target denies production, ambiguity and absent explicit environment',()=>{
+test('trusted target rejects mismatches and requires an explicit production runtime',()=>{
   const env={ENVIRONMENT:'staging',FIREBASE_PROJECT_ID:'docketstamp-staging'};
   assert.doesNotThrow(()=>assertRollbackTarget('staging','docketstamp-staging',env));
   for(const changes of [{ENVIRONMENT:'production'},{FIREBASE_PROJECT_ID:'docketstamp'},{GOOGLE_CLOUD_PROJECT:'docketstamp'},{FIREBASE_CONFIG:'{}'},{FIRESTORE_EMULATOR_HOST:'localhost'},{NEXT_PUBLIC_APP_URL:'https://docketstamp.com'}])
     assert.throws(()=>assertRollbackTarget('staging','docketstamp-staging',{...env,...changes}));
   assert.throws(()=>assertRollbackTarget('production','docketstamp',env));
+  const live={NODE_ENV:'production',ENVIRONMENT:'production',FIREBASE_PROJECT_ID:'docketstamp',GOOGLE_CLOUD_PROJECT:'docketstamp'};
+  assert.doesNotThrow(()=>assertRollbackTarget('production','docketstamp',live));
+  for (const changes of [{NODE_ENV:'test'},{FIREBASE_PROJECT_ID:'docketstamp-staging'},{NEXT_PUBLIC_ENVIRONMENT:'staging'},
+    {GOOGLE_CLOUD_PROJECT:'docketstamp-staging'},{NEXT_PUBLIC_APP_URL:'https://staging.docketstamp.com'}])
+    assert.throws(()=>assertRollbackTarget('production','docketstamp',{...live,...changes}));
   assert.throws(()=>assertRollbackTarget('staging','docketstamp-staging',{}));
 });
 test('dry run is immutable; apply restores exact retired tiles under fresh revision and atomic TTL protection',async()=>{

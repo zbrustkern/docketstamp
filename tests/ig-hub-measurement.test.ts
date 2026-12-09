@@ -90,7 +90,7 @@ test('hub reports use first-view cohorts across midnight, isolate outages and pr
   assert.equal(partial.ig_hub[0].tile_clicks,null); assert.equal(partial.coverage.sessions.status,'complete');
   const outage=socialReport(range(),e,{...reader,igHubOutages:[{start:at,end:'2026-12-09T06:00:00Z'}]},'local');
   assert.equal(outage.coverage.ig_hub.status,'partial'); assert.equal(outage.ig_hub[0].hub_no_click,null);
-  assert.equal(socialReport(range(),e,reader,'production').ig_hub[0].hub_views,null);
+  assert.equal(socialReport(range(),e,reader,'production').ig_hub[0].hub_views,0);
 });
 
 function browser() {
@@ -292,7 +292,7 @@ test('isolated positive financial fixture reconciles one visit, draft, checkout 
   p=foldIgProjection(p,event('ig_hub_pinned',choice()),'automated_test',initial)!;
   const e=evidence();
   const entry={...event('entry_viewed',{}),environment:'production',classification:{primary:'customer'},acquisitionV2:initial};
-  // Pure projection resolution is testable without enabling any production acquisition or ingestion.
+  // Pure projection resolution is testable without calling any production services.
   e.events.push(resolveHubEntry(entry,p));
   for(const eventName of ['draft_edit_started','checkout_viewed']) e.events.push({...entry,eventName,noticeId:jobs['security-deposit-letter'],acquisitionV2:chosen});
   e.orders.set('opaque-order',{environment:'production',noticeType:jobs['security-deposit-letter'],serviceLevel:'CERTIFIED',acquisitionV2:chosen,paymentFactId:'verified-capture'});

@@ -43,7 +43,7 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   for (const method of ['GET','POST','PUT']) {
     for (const token of [reader,'']) assert.equal((await call(method,undefined,undefined,token)).status,401);
     assert.equal((await call(method,undefined,undefined,key,'staging')).status,401);
-    assert.equal((await call(method,undefined,undefined,key,'production')).status,404);
+    assert.equal((await call(method,undefined,undefined,key,'production')).status,401);
   }
   const start=await call();
   assert.equal(start.headers.get('etag'),'"0"');
@@ -113,4 +113,29 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   assert.equal((await call('GET',undefined,undefined,reader)).status,401);
   await pub.set({...config(key),enabled:false});
   assert.equal((await call()).status,401);
+});
+
+test('production and staging have isolated publishers and respect the emergency switch',async()=>{
+  const previous=process.env.IG_HUB_DISABLED;
+  const prod=randomBytes(32).toString('base64url');
+  const stage=randomBytes(32).toString('base64url');
+  const live=db.collection('ig_hub_publishers_v1').doc('production');
+  const testPub=db.collection('ig_hub_publishers_v1').doc('staging');
+  const {isFirestoreMock}=await import('../lib/firebase-admin');
+  assert(isFirestoreMock && process.env.MOCK_FIRESTORE_MEMORY_ONLY==='true');
+  await live.set(config(prod));await testPub.set(config(stage));
+  try {
+    delete process.env.IG_HUB_DISABLED;
+    for(const [env,yes,no] of [['production',prod,stage],['staging',stage,prod]]){
+      assert.equal((await call('GET',undefined,undefined,yes,env)).status,200);
+      for(const method of ['GET','PUT','POST'])
+        assert.equal((await call(method,undefined,undefined,no,env)).status,401);
+    }
+    process.env.IG_HUB_DISABLED='true';
+    assert.equal((await call('GET',undefined,undefined,prod,'production')).status,404);
+    assert.equal((await call('GET',undefined,undefined,stage,'staging')).status,404);
+    assert.equal((await call('GET',undefined,undefined,prod,'unknown')).status,404);
+  } finally {
+    if(previous===undefined) delete process.env.IG_HUB_DISABLED; else process.env.IG_HUB_DISABLED=previous;
+  }
 });

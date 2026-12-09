@@ -27,7 +27,7 @@ test('one selection gets one visit, edit, checkout and reconciled mailing across
     facts:[{...base,orderId:'fixture',effectiveAt:occurredAt,verification:'verified',kind:'capture',provider:'stripe',
       providerMode:'live',currency:'USD',amountMinor:1995,factId:'fixture'}],overrides:new Map(),free:[],reconciledThrough:occurredAt};
   const since='2026-12-01T00:00:00.000Z';
-  const result=socialReport(range,evidence,{reliableSince:since,igHubReliableSince:since},environment,true);
+  const result=socialReport(range,evidence,{reliableSince:since,igHubReliableSince:since},environment);
   assert.equal(result.rows.length,2);
   assert(result.rows.every(r=>r.utm_content==='deposit_carousel'&&r.landing_page==='/ig'));
   for(const key of ['sessions','draft_starts','checkout_starts','paid_mailings'] as const)

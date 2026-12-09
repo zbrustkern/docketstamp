@@ -2,7 +2,7 @@
 
 Chapter: CHAPTER-0001 — Reliable commerce and customer continuity
 
-**Active · December 8, 2026 · Decision owner Zeke · Codex plan, reviewed separately by Antigravity.** Review refinements incorporated December 8. Approved for implementation and staging validation only. See the [staging evidence and independent review checklist](evidence/SPRINT-0019/README.md). Production and bio changes await separate review.
+**Active · December 8, 2026 · Decision owner Zeke · Codex plan, reviewed separately by Antigravity.** Review refinements incorporated December 8. Antigravity approved the corrective staging build. Zeke approved deployment to production with the bio swap on hold. See the [staging evidence and independent review checklist](evidence/SPRINT-0019/README.md). Physical iPhone checks remain part of the profile handoff.
 
 ## Pyramid Index
 

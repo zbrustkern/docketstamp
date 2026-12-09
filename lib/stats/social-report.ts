@@ -78,7 +78,8 @@ function coverage(range: Range, cutoff: number) {
     gaps: gapEnd <= range.start ? [] : [{ start: new Date(range.start).toISOString(), end: new Date(gapEnd).toISOString(), reason: 'pre_cutover' }] };
 }
 
-export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string, hubEnabled = igEnabled(environment)) {
+export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string) {
+  const hubEnabled = igEnabled(environment);
   const cutoff = Date.parse(reader.reliableSince || '');
   const problems = { invalid_money: 0, ambiguous_capture: 0, unverified_classification: 0,
     adjustment_mismatch: 0, free_authority_mismatch: 0, source_unavailable: Number(!!evidence.financialFailure) };
