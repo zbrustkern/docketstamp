@@ -9,7 +9,7 @@ This release is staging only. Use [the test hub](https://staging.docketstamp.com
 Use a server-side client. Keep the publisher bearer in secure storage. Send `Authorization: Bearer <publisher>` on each request, with redirects disabled. The separate report credential is read-only. Never put either credential in a URL, browser bundle, ticket or report.
 
 1. GET [the staging manifest](https://staging.docketstamp.com/api/social/ig-hub). Save its quoted ETag exactly. The initial response is `{"tiles":[]}` with ETag `"0"`.
-2. POST the raw bytes of one JPEG or PNG to [the staging image endpoint](https://staging.docketstamp.com/api/social/ig-hub/images). Set `Content-Type: image/jpeg` or `image/png`. Limit the image to 2,000,000 bytes, 16 million decoded pixels and one frame. Review the square center crop. A successful 201 response contains `{"image":"<upload-id>"}`. Unpublished uploads expire after 24 hours.
+2. POST the raw bytes of one JPEG or PNG to [the staging image endpoint](https://staging.docketstamp.com/api/social/ig-hub/images). Set `Content-Type: image/jpeg` or `image/png`. Limit the image to 2,000,000 bytes, 16 million decoded pixels and one frame. Review the square preview. Portrait and landscape art is fitted inside navy margins to keep the entire cover visible. A successful 201 response contains `{"image":"<upload-id>"}`. Unpublished uploads expire after 24 hours.
 3. Prepend the new tile and retain up to eight older ones. PUT the **whole** list as `application/json` with `If-Match` set to the ETag from step 1. Reuse image IDs. Example with one post
 
 ```json

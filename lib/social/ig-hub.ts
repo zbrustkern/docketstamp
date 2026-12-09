@@ -113,7 +113,9 @@ async function thumbnail(input:Buffer,type:string) {
     const meta = await img.metadata();
     if (type!=='image/'+meta.format || (meta.pages||1)!==1 ||
       (meta.format==='png' && input.includes(Buffer.from('acTL')))) throw Error();
-    const out=await img.rotate().resize(600,600,{fit:'cover'}).webp({quality:80}).timeout({seconds:5}).toBuffer();
+    // Preserve text and disclosures at the edges of portrait carousel covers.
+    const out=await img.rotate().resize(600,600,{fit:'contain',background:'#0F172A'})
+      .webp({quality:80}).timeout({seconds:5}).toBuffer();
     if (out.length>250000) throw Error();
     return out.toString('base64');
   } catch { throw new Problem(400,'invalid_image'); }

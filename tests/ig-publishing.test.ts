@@ -95,6 +95,20 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   assert(!await validSelection('local','r1','tile',first.utm_content,'/letters'));
   assert(!await validSelection('staging','r1','tile',first.utm_content,first.destination));
   assert(await publishedImage('local',image));
+  // A 4:5 carousel should keep its stamp and footer inside the square.
+  const strip = {create:{width:400,height:30,channels:3 as const,background:'#ff0000'}};
+  const portrait = await sharp({create:{width:400,height:500,channels:3,background:'#ffffff'}})
+    .composite([{input:strip,top:0,left:0},{input:strip,top:470,left:0}]).jpeg().withMetadata().toBuffer();
+  const portraitId = (await (await upload(portrait)).json()).image;
+  assert.equal((await put([{...nine[0],image:portraitId}],'"3"')).status,200);
+  const rendered=sharp((await publishedImage('local',portraitId))!);
+  const {data,info}=await rendered.removeAlpha().raw().toBuffer({resolveWithObject:true});
+  assert.deepEqual([info.width,info.height,info.channels],[600,600,3]);
+  for (const y of [10,589]) {
+    const offset=(y*600+300)*3;
+    assert(data[offset]>220 && data[offset+1]<40,'edge strip must survive resizing');
+  }
+  assert(data[(300*600+10)*3]<40,'navy side margin');
   await pub.set(config(reader));
   assert.equal((await call('GET',undefined,undefined,reader)).status,401);
   await pub.set({...config(key),enabled:false});
