@@ -1,3 +1,6 @@
+import { igEnabled } from '../social/ig-enabled';
+import { igProjectionId, type IgProjection } from '../social/ig-projection';
+import { IG_EVENTS } from '../social/ig-contract';
 import { firestoreDb as db } from '@/lib/firebase-admin';
 import { readPaymentCoverage } from '@/lib/admin-console/finance/coverage';
 import type { Evidence, Range, RecordData } from './social-report';
@@ -30,8 +33,9 @@ export async function loadSocial(range: Range, env: string): Promise<Evidence> {
   const windowed = (name: string, field: string) => scoped(name).where(field,'>=',start).where(field,'<',end).orderBy(field);
   const events = await readPages(windowed('business_events_v1','occurredAt')
     .where('eventName','in',['entry_viewed','draft_edit_started','checkout_viewed']),
-    ['environment','emitter','eventName','occurredAt','sessionId','classification.primary','noticeId','acquisitionV2.currentSession.social'],
+    ['eventId','environment','emitter','eventName','occurredAt','sessionId','classification.primary','noticeId','acquisitionV2.currentSession.social'],
     { left: 80000, deadline });
+  const hubPromise = loadIgSocial(range, env, events);
   const budget = { left: 100000, deadline };
   try {
     const [captures, free, payment] = await Promise.all([
@@ -65,9 +69,48 @@ export async function loadSocial(range: Range, env: string): Promise<Evidence> {
         facts.push(...lifetime);
       }));
     }
-    return { events, facts, free, orders, overrides, reconciledThrough: payment.watermark };
+    return { events, facts, free, orders, overrides, reconciledThrough: payment.watermark, ...await hubPromise, asOf: started };
   } catch (error) {
     reportFailure('financial_read',env,started,error);
-    return { events, facts: [], free: [], orders: new Map(), overrides: new Map(), reconciledThrough: null, financialFailure: true };
+    return { events, facts: [], free: [], orders: new Map(), overrides: new Map(), reconciledThrough: null, financialFailure: true, ...await hubPromise, asOf: started };
   }
+}
+
+/** Hub failures never erase funnel or financial evidence. Cohorts are independent of the click window. */
+export async function loadIgSocial(range: Range, env: string, entries: RecordData[]): Promise<Partial<Evidence>> {
+  if (!igEnabled(env)) return {};
+  const started = Date.now(), budget = { left: 80000, deadline: started + 15000 };
+  const start = new Date(range.start).toISOString(), end = new Date(range.end).toISOString();
+  const result: Partial<Evidence> = { igEvents: [], igCohorts: [], igProjections: new Map() };
+  const scoped = (name: string) => db.collection(name).where('environment', '==', env);
+  const settled = await Promise.allSettled([
+    readPages(scoped('business_events_v1').where('eventName', 'in', [...IG_EVENTS]).where('occurredAt', '>=', start)
+      .where('occurredAt', '<', end).orderBy('occurredAt'),
+      ['eventId','environment','emitter','eventName','occurredAt','classification.primary','safeProperties'], budget),
+    readPages(scoped('ig_hub_sessions_v1').where('firstViewAt', '>=', start).where('firstViewAt', '<', end).orderBy('firstViewAt'),
+      ['environment','classification','eligible','inconsistent','firstViewAt','firstSelectionAt','lastActivityAt','selection','pin'], budget),
+  ]);
+  if (settled[0].status === 'fulfilled') result.igEvents = settled[0].value;
+  else { result.igFailure = true; reportFailure('ig_events', env, started, settled[0].reason); }
+  if (settled[1].status === 'fulfilled') result.igCohorts = settled[1].value as IgProjection[];
+  else { result.igFailure = true; reportFailure('ig_cohorts', env, started, settled[1].reason); }
+  try {
+    const ids = [...new Set(entries.filter(e => e.eventName === 'entry_viewed' && e.acquisitionV2?.currentSession?.social?.landing === '/ig')
+      .map(e => e.sessionId).filter(id => typeof id === 'string' && id.length <= 160))];
+    if (ids.length > 12000 || ids.length > budget.left) throw new ReadLimit();
+    budget.left -= ids.length;
+    for (let i = 0; i < ids.length; i += 100) {
+      if (Date.now() >= budget.deadline) throw new ReadLimit();
+      const batch = ids.slice(i,i + 100);
+      const docs = await db.getAll(...batch.map(id => db.collection('ig_hub_sessions_v1').doc(igProjectionId(env,id))));
+      docs.forEach((doc,index) => {
+        const p = doc.data() as IgProjection | undefined;
+        if (p?.environment === env) {
+          result.igProjections!.set(batch[index],p);
+          if (p.inconsistent) result.igJoinFailure = true;
+        } else result.igJoinFailure = true;
+      });
+    }
+  } catch (error) { result.igJoinFailure = true; reportFailure('ig_join',env,started,error); }
+  return result;
 }

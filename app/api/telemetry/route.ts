@@ -1,3 +1,6 @@
+import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
+import { igEnabled } from '@/lib/social/ig-enabled';
+import { validSelection } from '@/lib/social/ig-hub';
 import { sanitizeAcquisition } from '@/lib/acquisition';
 import { NextRequest, NextResponse } from "next/server";
 import crypto from 'node:crypto';
@@ -133,6 +136,13 @@ export async function POST(req: NextRequest) {
       }
 
       try {
+        if (isIgEvent(event.eventName)) {
+          const props = igProperties(event.eventName, event.safeProperties);
+          if (!igEnabled(event.environment) || !props || ('kind' in props && props.kind !== 'hub' &&
+              !await validSelection(event.environment, props.revision, props.kind, props.content, props.destination))) {
+            return NextResponse.json({ accepted: false, code: 'VALIDATION_FAILED' }, { status: 400 });
+          }
+        }
         const result = await acceptBusinessEvent(event, {
           classification: {
             primary,

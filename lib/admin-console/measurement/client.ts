@@ -2,7 +2,11 @@
 
 import { AttributionTouchSchema, EventEnvelopeSchema } from '@/lib/admin-console/contracts';
 import { readAttributionLedger } from './attribution';
-import { readCurrentAcquisition } from '@/lib/acquisition-client';
+import { pinCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
+import { igInitialTouch, readIgState, saveIgState, igClientAllowed } from '@/lib/social/ig-state';
+import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
+import { installIgEarly } from '@/lib/social/ig-early';
+import { placementWords, jobs } from '@/lib/stats/social-touch';
 import { sanitizeAcquisition } from '@/lib/acquisition';
 import { getBusinessSessionId } from './session';
 export { getBusinessSessionId } from './session';
@@ -201,6 +205,7 @@ function eventForMilestone(params: {
   safeProperties?: Record<string, string | number | boolean | null>;
   logicalKey?: string;
 }) {
+  if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) pinCurrentAcquisition();
   const sessionId = getBusinessSessionId();
   const journeyId = getBusinessJourneyId(params.noticeId);
   const logicalKey = `${sessionId}:${params.logicalKey || `${params.eventName}:${journeyId}:${params.draftRevision ?? 0}:${params.checkoutAttemptId || ''}`}`;
@@ -340,11 +345,62 @@ export async function flushBusinessEventQueue(): Promise<void> {
   }
 }
 
+let drainingIg = false;
+/** Adopt early IDs before normal capture; retries use the same queue and byte budgets. */
+export function drainIgObservations(): void {
+  if (drainingIg || typeof window === 'undefined') return;
+  drainingIg = true;
+  try {
+    const state = readIgState(getBusinessSessionId());
+    if (!state || !state.queue.length) return;
+    const existing = readCurrentAcquisition().snapshot;
+    const initial = igInitialTouch(state) || (state.arrival === 'bare' ? {
+      touchId: 'touch_' + state.displayId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
+      source: 'direct' as const, medium: 'none' as const, entrySurface: 'public_information' as const,
+      evidence: 'no_referrer' as const, issues: [], clicks: [], social: { state: 'no_utm' as const, landing: '/ig' },
+    } : null);
+    const snapshot = { schemaVersion: 2 as const, firstObserved: existing.firstObserved || initial, currentSession: initial,
+      persistence: 'session_only' as const, missingReasons: [] };
+    const queue = readQueue();
+    for (const observation of state.queue) {
+      if (!isIgEvent(observation.eventName) || !igProperties(observation.eventName, observation.safeProperties) ||
+        observation.sessionId !== state.sessionId || Date.now() - Date.parse(observation.occurredAt) > MAX_AGE_MS) continue;
+      const envelope = compactEventForTransport({ ...observation, correlationId: observation.eventId, schemaVersion: 1, product: 'docketstamp',
+        environment: runtimeEnvironment(), emitter: 'client', eventVersion: 1, receivedAt: observation.occurredAt,
+        entrySurface: 'public_information', acquisitionV2: snapshot });
+      if (envelope && !queue.some(r => r.envelope.eventId === envelope.eventId)) queue.push({ envelope, queuedAt: Date.now(), attempts: 0 });
+      // A fast exit still has one actual observed hub entry. This ID matches every hydration/retry.
+      if (observation.eventName === 'ig_hub_viewed' && initial && state.arrival === 'eligible' && !state.entryQueued) {
+        const entry = compactEventForTransport({ schemaVersion: 1, product: 'docketstamp', environment: runtimeEnvironment(),
+          emitter: 'client', eventVersion: 1, eventName: 'entry_viewed', eventId: 'entry_' + state.sessionId, correlationId: 'entry_' + state.sessionId,
+          sessionId: state.sessionId, occurredAt: initial.observedAt, receivedAt: initial.observedAt,
+          entrySurface: 'public_information', safeProperties: {}, acquisitionV2: snapshot });
+        if (entry) state.entryQueued = true;
+        if (entry && !queue.some(r => r.envelope.eventId === entry.eventId)) queue.push({ envelope: entry, queuedAt: Date.now(), attempts: 0 });
+      }
+    }
+    writeQueue(queue);
+    state.queue = []; saveIgState(state);
+  } catch { /* Capture cannot hold up preparation or navigation. */ }
+  finally { drainingIg = false; }
+}
+export function adoptIgCapture() {
+  if (typeof window === 'undefined' || !igClientAllowed()) return;
+  const w = window as typeof window & { __dsIg?: { wake?: () => void } };
+  if (window.location.pathname === '/ig') installIgEarly(placementWords, ['/letters', ...Object.keys(jobs).map(p => '/send/' + p)]);
+  if (w.__dsIg) w.__dsIg.wake = () => { drainIgObservations(); void flushBusinessEventQueue(); };
+  drainIgObservations();
+}
 export function emitBusinessEvent(params: Parameters<typeof eventForMilestone>[0]): void {
   if (typeof window === 'undefined') return;
   try {
+    if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) pinCurrentAcquisition();
+    drainIgObservations();
     const envelope = compactEventForTransport(eventForMilestone(params));
     if (!envelope) return;
+    if (params.eventName === 'entry_viewed' && readIgState(getBusinessSessionId())?.arrival === 'eligible') {
+      void flushBusinessEventQueue(); return;
+    }
     const queue = readQueue();
     if (queue.some((item) => (item.envelope as { eventId?: string })?.eventId === envelope.eventId)) {
       void flushBusinessEventQueue();
@@ -360,7 +416,7 @@ export function emitBusinessEvent(params: Parameters<typeof eventForMilestone>[0
 
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => { void flushBusinessEventQueue(); });
-  window.addEventListener('pageshow', () => { void flushBusinessEventQueue(); });
+  window.addEventListener('pageshow', () => { drainIgObservations(); void flushBusinessEventQueue(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void flushBusinessEventQueue();
   });

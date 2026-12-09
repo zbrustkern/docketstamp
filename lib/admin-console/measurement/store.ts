@@ -1,3 +1,6 @@
+import { foldIgProjection, igProjectionId, type IgProjection } from '@/lib/social/ig-projection';
+import { isIgEvent } from '@/lib/social/ig-contract';
+import { igEnabled } from '@/lib/social/ig-enabled';
 import { AcquisitionSnapshotSchema, type AcquisitionSnapshot } from '@/lib/acquisition';
 import crypto from 'node:crypto';
 import { firestoreDb, sanitizeFirestoreData } from '@/lib/firebase-admin';
@@ -39,6 +42,13 @@ export async function acceptBusinessEvent(
     const existing = await tx.get(ref);
     if (existing.exists) {
       return existing.data()?.logicalDigest === digest ? 'duplicate' : 'conflict';
+    }
+    if (igEnabled(event.environment) && isIgEvent(event.eventName) && event.sessionId &&
+      context.classification.primary === (event.environment === 'production' ? 'customer' : 'automated_test')) {
+      const projectionRef = firestoreDb.collection('ig_hub_sessions_v1').doc(igProjectionId(event.environment, event.sessionId));
+      const old = await tx.get(projectionRef);
+      const projection = foldIgProjection(old.data() as IgProjection | undefined, event, context.classification.primary, v2);
+      if (projection) tx.set(projectionRef, sanitizeFirestoreData(projection));
     }
     tx.set(ref, sanitizeFirestoreData({ ...event, logicalDigest: digest, classification: context.classification, acquisition, ...(v2 ? { acquisitionV2: v2 } : {}) }));
     return 'accepted';

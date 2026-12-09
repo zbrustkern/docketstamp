@@ -1,3 +1,4 @@
+import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
 import { z } from "zod";
 
 /** Stable, additive contracts for the CEO console. No storage adapter lives here. */
@@ -84,7 +85,7 @@ export const EventEnvelopeSchema = z.object({
   environment: EnvironmentSchema,
   eventId: IdSchema,
   eventName: z.enum([
-    "entry_viewed", "notice_selected", "workspace_viewed", "draft_edit_started", "draft_half_complete", "details_ready", "signature_adopted",
+    "ig_hub_viewed", "ig_hub_selected", "ig_hub_pinned", "entry_viewed", "notice_selected", "workspace_viewed", "draft_edit_started", "draft_half_complete", "details_ready", "signature_adopted",
     "address_verification_result", "checkout_viewed", "document_locked", "payment_form_ready",
     "payment_attempted", "payment_client_result", "legacy_intent_initialized", "payment_verified", "free_order_authorized",
     "fulfillment_submission_started", "fulfillment_accepted", "fulfillment_uncertain", "fulfillment_failed",
@@ -100,8 +101,14 @@ export const EventEnvelopeSchema = z.object({
   checkoutAttemptId: IdSchema.optional(), orderId: IdSchema.optional(), providerEventId: IdSchema.optional(),
   requestId: IdSchema.optional(), correlationId: IdSchema.optional(), noticeId: IdSchema.optional(),
   tier: MailTierSchema.optional(), entrySurface: SafeTextSchema.optional(), experienceVersion: SafeTextSchema.optional(),
-  classificationEvidenceRef: SafeRefSchema.optional(), safeProperties: SafePropertiesSchema,
+  classificationEvidenceRef: SafeRefSchema.optional(), safeProperties: z.record(z.string(), z.union([z.string().max(160), z.number().finite(), z.boolean(), z.null()])),
 }).strict().superRefine((event, ctx) => {
+  if (isIgEvent(event.eventName)) {
+    if (event.emitter !== 'client' || !event.sessionId || !igProperties(event.eventName, event.safeProperties))
+      ctx.addIssue({ code: 'custom', path: ['safeProperties'], message: 'invalid hub observation' });
+  } else if (!SafePropertiesSchema.safeParse(event.safeProperties).success) {
+    ctx.addIssue({ code: 'custom', path: ['safeProperties'], message: 'invalid safe properties' });
+  }
   const serverAuthority = new Set([
     "address_verification_result", "document_locked", "payment_verified", "free_order_authorized",
     "fulfillment_submission_started", "fulfillment_accepted", "fulfillment_uncertain", "fulfillment_failed",

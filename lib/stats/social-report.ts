@@ -1,3 +1,6 @@
+import { igReport } from './ig-report';
+import { resolvedIgContent, type IgProjection } from '../social/ig-projection';
+import { igEnabled } from '../social/ig-enabled';
 import { orderMailTier } from '../admin-console/finance/mail-tier';
 import { publicLabel, SocialSchema, template, templateFor } from './social-touch';
 
@@ -24,8 +27,10 @@ export type Evidence = {
   events: RecordData[]; facts: RecordData[]; free: RecordData[];
   orders: Map<string, RecordData>; overrides: Map<string,string>;
   reconciledThrough: string | null; financialFailure?: boolean;
+  igEvents?: RecordData[]; igCohorts?: IgProjection[]; igProjections?: Map<string, IgProjection>;
+  igFailure?: boolean; igJoinFailure?: boolean; asOf?: number;
 };
-export type Reader = { reliableSince?: string; campaigns?: string[]; placements?: string[] };
+export type Reader = { reliableSince?: string; campaigns?: string[]; placements?: string[]; igHubReliableSince?: string; igHubOutages?: { start: string; end: string }[] };
 const tierNames = ['first_class','certified','certified_return_receipt'] as const;
 
 function dimensions(record: RecordData, reader: Reader) {
@@ -82,10 +87,17 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
   const inWindow = (s: string) => Date.parse(s) >= range.start && Date.parse(s) < range.end;
   const seen = new Set<string>();
   const metrics = new Map([['entry_viewed','sessions'], ['draft_edit_started','draft_starts'], ['checkout_viewed','checkout_starts']] as const);
-  for (const e of evidence.events.slice().sort((a,b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))) {
+  for (let e of evidence.events.slice().sort((a,b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || String(a.eventId).localeCompare(String(b.eventId)))) {
     const metric = metrics.get(e.eventName);
     if (!metric || !e.sessionId || !inWindow(e.occurredAt) || e.environment !== environment || e.emitter !== 'client' ||
       e.classification?.primary !== (environment === 'production' ? 'customer' : 'automated_test')) continue;
+    const originalSocial = e.acquisitionV2?.currentSession?.social;
+    const content = igEnabled(environment) && e.eventName === 'entry_viewed' && originalSocial?.landing === '/ig' &&
+      originalSocial?.state === 'tagged' && originalSocial.source === 'instagram' && originalSocial.medium === 'organic_social' &&
+      originalSocial.campaign === 'docketstamp_launch' && !originalSocial.conflict
+      ? resolvedIgContent(evidence.igProjections?.get(e.sessionId)) : null;
+    if (content) e = { ...e, acquisitionV2: { ...e.acquisitionV2, currentSession: { ...e.acquisitionV2.currentSession,
+      social: { ...originalSocial, content } } } };
     const dims = dimensions(e, reader);
     if (dims.bucket !== 'campaign') continue;
     const key = JSON.stringify([metric,e.sessionId,metric === 'sessions' ? null : dims.template_slug]);
@@ -166,6 +178,9 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     row(auth.authorizedAt, order).excluded_free++;
   }
   const status = coverage(range, cutoff);
+  const hub = igReport(range, igEnabled(environment) ? evidence : { ...evidence, igEvents: [], igCohorts: [], igFailure: true }, reader, environment, evidence.asOf ?? Date.now());
+  const attributionStatus = evidence.igJoinFailure ? { ...status, status: 'partial', gaps: [...status.gaps,
+    { start: new Date(range.start).toISOString(), end: new Date(range.end).toISOString(), reason: 'ig_join_unavailable' }] } : status;
   const incomplete = Object.values(problems).some(Boolean);
   function project(source: typeof rows) {
     return [...source.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([,r]) => {
@@ -179,7 +194,8 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     });
   }
   return { since: range.since, until: range.until, timezone, environment, attribution_model: 'current_session',
-    coverage: { sessions: status, draft_starts: status, checkout_starts: status,
+    ig_hub: hub.rows,
+    coverage: { ig_hub: hub.coverage, sessions: attributionStatus, draft_starts: status, checkout_starts: status,
       orders: { ...status, status: incomplete ? (evidence.financialFailure ? 'unavailable' : 'partial') : status.status,
         issues: problems }, tag_issues: redacted, payments_reconciled_through: evidence.reconciledThrough },
     rows: project(rows),

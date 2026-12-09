@@ -1,6 +1,6 @@
 'use client';
 import { isValidFrozenReview, frozenReviewText, frozenBodyText, frozenAddressText, type FrozenReview, type FrozenReviewAddress } from '@/lib/docket/frozen-review';
-import { captureCurrentAcquisition } from '@/lib/acquisition-client';
+import { pinCurrentAcquisition } from '@/lib/acquisition-client';
 
 /**
  * CheckoutModal: USPS Service Tier Selection & Stripe Payment Execution
@@ -615,7 +615,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         }
       }
 
-      const acquisition = captureCurrentAcquisition();
+      const acquisition = pinCurrentAcquisition();
       const res = await fetch('/api/docket/lock-and-intent', {
         method: 'POST',
         headers,
