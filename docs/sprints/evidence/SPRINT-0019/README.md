@@ -2,7 +2,16 @@
 
 [Open the tagged hub](https://staging.docketstamp.com/ig?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=bio_hub) · [Publishing instructions](../../../acquisition/2026-12-08-instagram-hub.md) · [Initial evidence](e6bc1ce.md)
 
-## Hosted results
+## Final staging build for Antigravity
+
+**Review commit `4f93dff218c5c79ea172a020af90b6d2e8ac6599`** on staging. Firebase confirmed 100% traffic to `build-2026-12-09-004` on December 8 at 6:44 pm Chicago time. The only application difference from the checkout candidate below is layout styling in the hub page. Checkout and payment were tested on the preceding commit. The final commit passed a fresh staging-configured build, TypeScript and all 32 hub suite tests.
+
+- [Chrome at 390 px](4f93dff-chrome-390.png) and [WebKit at 320 px](4f93dff-webkit-320.png) show synthetic staging posts. Both engines passed at both widths. Back navigation through the directory, carousel and deposit button kept one session and the original hub touch. Fast taps before hydration preserved both tags and plain links worked without JavaScript. No page errors or advertising tag requests were observed on the hub.
+- Enlarging text to 200% at 320 px had previously expanded the page to 357 px. The fix allows the wordmark to wrap and the grid to switch to one column. [All eight combinations](4f93dff-reflow.json) passed the [reflow test](reflow.cjs). Keyboard focus was visible and Enter recorded one activation.
+- [Five cold profiles](4f93dff-performance.json) measured a median of **606 ms** for usable buttons, 616 ms for largest contentful paint and 537,830 transferred bytes. All runs had zero measured layout shift and both buttons ready within 701 ms.
+- [Final report and API checks](4f93dff-report.json) confirmed revision 4, matching HTML, unchanged access boundaries and daily totals across date ranges. This snapshot includes additional synthetic browser runs after the checkout comparison.
+
+## Checkout and rollback results
 
 Firebase App Hosting confirmed that `build-2026-12-09-003` received 100% of staging traffic on December 8 at 6:36 pm Chicago time. The source was `3c62f4f`. Staging coverage began at `2026-12-09T00:21:22.688Z`. That partial day preserves positive counts and leaves unknowns null.
 
