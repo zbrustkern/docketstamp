@@ -55,6 +55,7 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   assert.equal(await publishedImage('local',image),null);
   const first={...sample,image};
   const put=(tiles:any[],etag?:string)=>call('PUT',{tiles},etag);
+  assert.equal((await call('PUT',{tiles:[first],padding:'x'.repeat(65536)},'"0"')).status,413);
   assert.equal((await put([first])).status,428);
   const pair=await Promise.all([put([first],'"0"'),put([first],'"0"')]);
   assert.deepEqual(pair.map(p=>p.status).sort(),[200,412]);
@@ -70,6 +71,18 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   assert.equal((await put(nine,'"1"')).status,200);
   assert.equal((await put([first],'"2"')).status,409);
   assert.equal((await put(nine.slice(0,1),'"2"')).status,200);
+  const saved=(await db.collection('ig_hub_v1').doc('local').get()).data()!;
+  assert.deepEqual(saved.previous,{revision:'r2',tiles:nine});
+  const now=Date.now;
+  try {
+    Date.now=()=>now()+23*3600000;
+    assert(await validSelection('local','r1','tile',first.utm_content,first.destination));
+    Date.now=()=>now()+49*3600000;
+    assert(!await validSelection('local','r1','tile',first.utm_content,first.destination));
+    assert(!await validSelection('local','r1','button','bio_hub_letters','/letters'));
+    assert(await validSelection('local','r2','tile',nine[8].utm_content,first.destination));
+    assert(await publishedImage('local',image));
+  } finally { Date.now=now; }
   assert(await validSelection('local','r1','tile',first.utm_content,first.destination));
   for (const revision of ['r0','r1','r3'])
     assert(await validSelection('local',revision,'button','bio_hub_letters','/letters'));

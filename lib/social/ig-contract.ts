@@ -27,11 +27,12 @@ export type IgView = z.infer<typeof IgViewSchema>;
 export function igProperties(name: string, value: unknown) {
   const parsed = name === 'ig_hub_viewed' ? IgViewSchema.safeParse(value) : IgChoiceSchema.safeParse(value);
   if (!parsed.success || name === 'ig_hub_selected' && 'kind' in parsed.data && parsed.data.kind === 'hub') return null;
+  if (name === 'ig_hub_pinned' && ('navigation' in parsed.data && parsed.data.navigation !== 'same_tab' || parsed.data.arrival !== 'eligible')) return null;
   return parsed.data;
 }
 export function eligibleIgTouch(t?: AcquisitionTouch | null): boolean {
   const s = t?.social;
-  return !!t && !t.issues.length && !t.clicks.length && s?.state === 'tagged' && !s.conflict &&
+  return !!t && t.source === 'instagram' && t.medium === 'social' && t.evidence === 'campaign_parameters' && !t.issues.length && !t.clicks.length && s?.state === 'tagged' && !s.conflict &&
     s.landing === '/ig' && s.source === 'instagram' && s.medium === 'organic_social' && s.campaign === 'docketstamp_launch' &&
     !!s.content && isPublicPlacement(s.content);
 }

@@ -43,6 +43,8 @@ test('public placement vocabulary admits reviewed posts and dated fallback witho
 });
 test('strict hub contracts reject private properties, mismatched buttons, unknown routes and forged authority', () => {
   assert(event()); assert(event('ig_hub_selected',choice()));
+  assert.equal(igProperties('ig_hub_pinned',{...choice(),navigation:'new_tab'}),null);
+  assert.equal(igProperties('ig_hub_pinned',{...choice(),arrival:'bare'}),null);
   for (const props of [{...choice(),email:'private@example.org'},{...choice(),destination:destination+'?x=1'},
     {...choice(),kind:'button'}, {...choice(),content:'jane_smith'}, {...choice(),sequence:0}, {...choice(),revision:'r01'}])
     assert.equal(igProperties('ig_hub_selected',props),null);
