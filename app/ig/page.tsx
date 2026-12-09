@@ -30,10 +30,10 @@ export default async function InstagramHub() {
   const tiles=hub.tiles.filter(t=>paths.has(t.destination));
   return <>
     <IgCapture />
-    <main data-ig-revision={hub.revision} className="min-h-screen bg-white text-slate-900 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-4 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-sky-500">
+    <main data-ig-revision={hub.revision} className="min-h-screen bg-white text-slate-900 [overflow-wrap:anywhere] [&_a:focus-visible]:outline [&_a:focus-visible]:outline-4 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-sky-500">
       <header className="bg-slate-900 text-white">
-        <div className="mx-auto max-w-lg px-5 pt-7 pb-7">
-          <div className="flex items-center gap-2 font-mono text-sm font-bold tracking-widest">
+        <div className="mx-auto max-w-lg px-[20px] pt-7 pb-7">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-sm font-bold tracking-widest">
             <span className="rounded-lg bg-sky-600 px-2 py-1.5 tracking-normal">DS</span>
             <span>DOCKETSTAMP<span className="text-sky-400">™</span></span>
           </div>
@@ -45,7 +45,7 @@ export default async function InstagramHub() {
               const deposit=code==='bio_hub_deposit';
               const Icon=deposit?Mail:LayoutGrid;
               return <a key={code} data-ig-kind="button" data-ig-content={code} href={tagged(path,code)}
-                className={'flex min-h-14 items-center gap-3 rounded-xl px-4 py-3 font-semibold '+(deposit?'bg-[#D97706] text-slate-950 hover:bg-amber-400':'bg-white text-slate-900 hover:bg-sky-50')}>
+                className={'flex min-w-0 min-h-14 items-center gap-[12px] rounded-xl px-[16px] py-3 font-semibold [&_svg]:shrink-0 '+(deposit?'bg-[#D97706] text-slate-950 hover:bg-amber-400':'bg-white text-slate-900 hover:bg-sky-50')}>
                 <Icon size={20} aria-hidden />{deposit?'Get your deposit back':'See all letters'}<ArrowRight className="ml-auto shrink-0" size={20} aria-hidden />
               </a>;
             })}
@@ -54,7 +54,7 @@ export default async function InstagramHub() {
       </header>
       {tiles.length>0 && <section className="mx-auto max-w-lg px-5 pt-7" aria-labelledby="posts">
         <h2 id="posts" className="font-serif text-xl font-bold">From our latest posts</h2>
-        <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-6">
+        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,max(8rem,45%)),1fr))] gap-x-4 gap-y-6">
           {tiles.map((t,i)=><a key={t.utm_content} data-ig-kind="tile" data-ig-content={t.utm_content}
             href={tagged(t.destination,t.utm_content)} className="group min-w-0 rounded-lg">
             <img src={'/ig/images/'+t.image} alt="" width="600" height="600" loading={i<2?'eager':'lazy'}
