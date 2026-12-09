@@ -20,6 +20,7 @@ const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/6
       },mode);
       const page = await context.newPage();
       const entries = new Map(), hub = new Set(), errors = [], failures = [];
+      let automationHints = 0;
       if (mode === 'missing') await page.route('**/api/telemetry',route => {
         // Drop the view while delivering entry_viewed to test an absent projection.
         if (route.request().postDataJSON()?.eventName === 'ig_hub_viewed') return route.abort();
@@ -29,6 +30,7 @@ const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/6
       page.on('response',res => {
         if (new URL(res.url()).pathname !== '/api/telemetry') return;
         const body = res.request().postDataJSON();
+        if (res.request().headers()['x-ds-ig-automation'] === '1') automationHints++;
         if (!res.ok()) failures.push(res.status());
         if (body.eventName === 'entry_viewed') entries.set(body.eventId,body.acquisitionV2?.currentSession?.social?.content);
         if (body.eventName?.startsWith('ig_hub_')) hub.add(body.eventName);
@@ -42,9 +44,11 @@ const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/6
         await page.waitForURL('**/*utm_content=deposit_carousel');
         await page.waitForTimeout(2100);
       }
-      const result = { mode,hubState,initialEntries,placements:[...entries.values()],hub:[...hub],errors,failures };
+      const result = { mode,hubState,initialEntries,placements:[...entries.values()],hub:[...hub],automationHints,errors,failures };
       console.log(JSON.stringify(result));
       assert.equal(failures.length,0);
+      assert.equal(errors.length,0);
+      assert.equal(automationHints > 0,mode === 'bot');
       assert.equal(entries.size,1);
       if (restricted) {
         assert(!hubState && !hub.size && !initialEntries);

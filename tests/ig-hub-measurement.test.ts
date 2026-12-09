@@ -422,3 +422,20 @@ test('prefixed creative names agree before hydration and at ingestion without ex
     } finally { b.restore(); }
   }
 });
+
+test('a proxy-safe automation signal can exclude hub traffic but never promote a bot or change a different campaign',async()=>{
+  const now=new Date().toISOString();
+  for(const [agent,hint,landing,expected] of [
+    ['Google','1','/ig','suspected_bot'],['HeadlessChrome','0','/ig','suspected_bot'],
+    ['Google','0','/ig','automated_test'],['Google','1','/letters','automated_test']
+  ]){
+    const sessionId='sess_'+crypto.randomUUID(),eventId='evt_'+crypto.randomUUID();
+    const acquisitionV2=acq({...state(sessionId),startedAt:Date.now()});
+    acquisitionV2.currentSession!.social!.landing=landing;
+    const res=await POST(new NextRequest('http://localhost/api/telemetry',{method:'POST',headers:{
+      'content-type':'application/json','x-forwarded-for':sessionId,'user-agent':agent,'x-ds-ig-automation':hint
+    },body:JSON.stringify({...event('entry_viewed',{},now,eventId),sessionId,acquisitionV2})}));
+    assert.equal(res.status,201);
+    assert.equal((await firestoreDb.collection('business_events_v1').doc(eventId).get()).data()?.classification.primary,expected);
+  }
+});

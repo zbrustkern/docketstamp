@@ -1,3 +1,4 @@
+import { automatedAgent, igAutomationHeader, isHubTelemetry } from '@/lib/social/ig-automation';
 import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
 import { igEnabled } from '@/lib/social/ig-enabled';
 import { validSelection } from '@/lib/social/ig-hub';
@@ -112,7 +113,10 @@ export async function POST(req: NextRequest) {
       }
 
       const userAgent = req.headers.get('user-agent') || '';
-      const isAutomated = /bot|crawler|spider|googlebot|bingbot|yandex|baidu|slurp|duckduckgo|semrush|ahrefs|lighthouse|headless|facebookexternalhit|whatsapp|twitterbot|pingdom|uptimerobot/i.test(userAgent);
+      const serverBot = automatedAgent(userAgent);
+      const hubBotHint = igEnabled(event.environment) && req.headers.get(igAutomationHeader) === '1' &&
+        isHubTelemetry(event.eventName, rawAcquisitionV2);
+      const isAutomated = serverBot || hubBotHint;
       const primary = isAutomated
         ? 'suspected_bot'
         : event.environment !== 'production'
@@ -148,7 +152,7 @@ export async function POST(req: NextRequest) {
             primary,
             evidenceClass: 'inferred',
             policyVersion: 1,
-            evidenceRef: isAutomated ? 'server_user_agent_bot_heuristic_v1' : event.environment === 'production' ? 'server_non_bot_user_agent_candidate_v1' : 'server_nonproduction_environment_v1',
+            evidenceRef: serverBot ? 'server_user_agent_bot_heuristic_v1' : hubBotHint ? 'hub_automation_hint_v1' : event.environment === 'production' ? 'server_non_bot_user_agent_candidate_v1' : 'server_nonproduction_environment_v1',
           },
           acquisition,
           ...(rawAcquisitionV2 ? { acquisitionV2: sanitizeAcquisition(rawAcquisitionV2, event.sessionId, Date.parse(receivedAt)) } : {}),

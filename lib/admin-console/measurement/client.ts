@@ -5,6 +5,7 @@ import { readAttributionLedger } from './attribution';
 import { FIRST_KEY, pinCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
 import { igInitialTouch, isIgHubLanding, readIgState, saveIgState, igClientAllowed } from '@/lib/social/ig-state';
 import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
+import { automatedAgent, igAutomationHeader, isHubTelemetry } from '@/lib/social/ig-automation';
 import { installIgEarly } from '@/lib/social/ig-early';
 import { placementWords, jobs } from '@/lib/stats/social-touch';
 import { sanitizeAcquisition } from '@/lib/acquisition';
@@ -298,8 +299,11 @@ export async function flushBusinessEventQueue(): Promise<void> {
           writeQueue(readQueue().filter((row) => String(row.envelope.eventId || '') !== eventId));
           continue;
         }
+        const headers: Record<string,string> = { 'Content-Type': 'application/json' };
+        if (isHubTelemetry(String(item.envelope.eventName),item.envelope.acquisitionV2) && automatedAgent(navigator.userAgent || ''))
+          headers[igAutomationHeader] = '1';
         response = await fetch('/api/telemetry', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true,
+          method: 'POST', headers, body, keepalive: true,
         });
       } catch {
         const latest = readQueue();
