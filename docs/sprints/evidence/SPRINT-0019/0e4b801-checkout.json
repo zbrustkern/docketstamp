@@ -1,0 +1,414 @@
+{
+  "delta": {
+    "sessions": 1,
+    "draft_starts": 1,
+    "checkout_starts": 1,
+    "excluded_test": 1
+  },
+  "browsers": [
+    {
+      "engine": "chromium",
+      "width": 390,
+      "natural": 600,
+      "fit": true,
+      "tileWidth": 167,
+      "titleContained": true,
+      "revision": "r8",
+      "attribution": [
+        "bio_hub",
+        "deposit_carousel",
+        true
+      ],
+      "errors": []
+    },
+    {
+      "engine": "chromium",
+      "width": 320,
+      "natural": 600,
+      "fit": true,
+      "tileWidth": 132,
+      "titleContained": true,
+      "revision": "r8",
+      "attribution": [
+        "bio_hub",
+        "deposit_carousel",
+        true
+      ],
+      "errors": []
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "natural": 600,
+      "fit": true,
+      "tileWidth": 167,
+      "titleContained": true,
+      "revision": "r8",
+      "attribution": [
+        "bio_hub",
+        "deposit_carousel",
+        true
+      ],
+      "errors": []
+    },
+    {
+      "engine": "webkit",
+      "width": 320,
+      "natural": 600,
+      "fit": true,
+      "tileWidth": 132,
+      "titleContained": true,
+      "revision": "r8",
+      "attribution": [
+        "bio_hub",
+        "deposit_carousel",
+        true
+      ],
+      "errors": []
+    }
+  ],
+  "checkout": {
+    "revision": "0e4b801",
+    "kind": "synthetic-staging",
+    "job": "security-deposit-letter",
+    "width": 390,
+    "cents": 1995,
+    "submitted": true,
+    "timings": {
+      "prepare": 10,
+      "landing": 3170,
+      "workspace": 605,
+      "draftStatus": 108,
+      "sign": 207,
+      "addressAndLock": 1797,
+      "review": 138,
+      "recovery": 1265,
+      "stripeReady": 2801,
+      "tagProof": 5003,
+      "test-only confirmation": 1057
+    },
+    "pageErrors": 0,
+    "outcome": "pass",
+    "stageReads": 0,
+    "events": [
+      [
+        "ig_hub_viewed",
+        "bio_hub",
+        201
+      ],
+      [
+        "entry_viewed",
+        "bio_hub",
+        201
+      ],
+      [
+        "ig_hub_selected",
+        "bio_hub",
+        200
+      ],
+      [
+        "workspace_viewed",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "editor_start",
+        null,
+        200
+      ],
+      [
+        "details_ready",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "ig_hub_pinned",
+        "bio_hub",
+        201
+      ],
+      [
+        "draft_edit_started",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "editor_complete",
+        null,
+        200
+      ],
+      [
+        "draft_half_complete",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "checkout_view",
+        null,
+        200
+      ],
+      [
+        "details_ready",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "details_ready",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "signature_adopted",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "checkout_viewed",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "details_ready",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "details_ready",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "legacy_intent_initialized",
+        "deposit_carousel",
+        201
+      ],
+      [
+        "payment_form_ready",
+        "deposit_carousel",
+        201
+      ]
+    ],
+    "attributed": true,
+    "cassResponseMs": [
+      83,
+      87,
+      129
+    ],
+    "lockResponseMs": 888,
+    "verifiedOrderFields": true,
+    "signedIn": false,
+    "stripeTest": true,
+    "linkVisible": true,
+    "sandbox": {
+      "test": true,
+      "succeeded": true
+    },
+    "confirmStatus": 200,
+    "wallMs": 18141
+  },
+  "before": {
+    "tiles": 9,
+    "etag": "\"8\"",
+    "roles": "pass",
+    "writesRejected": [
+      428,
+      412,
+      400,
+      413
+    ],
+    "htmlMatch": true,
+    "wideDayMatch": true,
+    "summary": {
+      "reliable_since": "2026-12-08T21:51:37.038Z",
+      "status": "partial",
+      "gaps": [
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-08T21:51:37.038Z",
+          "reason": "pre_cutover"
+        }
+      ]
+    },
+    "coverage": {
+      "reliable_since": "2026-12-09T00:21:22.688Z",
+      "status": "partial",
+      "gaps": [
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-09T00:21:22.688Z",
+          "reason": "pre_cutover"
+        }
+      ],
+      "issues": {
+        "inconsistent_sessions": 0,
+        "missing_selection_events": 0,
+        "missing_projections": 2,
+        "invalid_projections": 0
+      },
+      "as_of": "2026-12-09T01:23:19.565Z"
+    },
+    "hub": [
+      {
+        "day": "2026-12-08",
+        "hub_views": 72,
+        "hub_sessions": 54,
+        "tile_clicks": {
+          "deposit_carousel": 18
+        },
+        "button_clicks": {
+          "bio_hub_deposit": 14,
+          "bio_hub_letters": 6
+        },
+        "hub_no_click": null,
+        "hub_no_click_provisional": true
+      }
+    ],
+    "issues": {
+      "conflicting_tags": 0,
+      "unknown_source": 0,
+      "unknown_medium": 0,
+      "campaign": 0,
+      "content": 1
+    },
+    "rows": [
+      {
+        "utm_content": "bio_hub_deposit",
+        "template_slug": null,
+        "sessions": 14,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      },
+      {
+        "utm_content": "bio_hub",
+        "template_slug": null,
+        "sessions": 25,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      },
+      {
+        "utm_content": "deposit_carousel",
+        "template_slug": "security-deposit-accounting-request",
+        "sessions": null,
+        "draft_starts": 5,
+        "checkout_starts": 5,
+        "paid_mailings": null,
+        "excluded_test": 2
+      },
+      {
+        "utm_content": "deposit_carousel",
+        "template_slug": null,
+        "sessions": 12,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      }
+    ]
+  },
+  "after": {
+    "tiles": 9,
+    "etag": "\"8\"",
+    "roles": "pass",
+    "writesRejected": [
+      428,
+      412,
+      400,
+      413
+    ],
+    "htmlMatch": true,
+    "wideDayMatch": true,
+    "summary": {
+      "reliable_since": "2026-12-08T21:51:37.038Z",
+      "status": "partial",
+      "gaps": [
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-08T21:51:37.038Z",
+          "reason": "pre_cutover"
+        }
+      ]
+    },
+    "coverage": {
+      "reliable_since": "2026-12-09T00:21:22.688Z",
+      "status": "partial",
+      "gaps": [
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-09T00:21:22.688Z",
+          "reason": "pre_cutover"
+        }
+      ],
+      "issues": {
+        "inconsistent_sessions": 0,
+        "missing_selection_events": 0,
+        "missing_projections": 2,
+        "invalid_projections": 0
+      },
+      "as_of": "2026-12-09T01:23:52.834Z"
+    },
+    "hub": [
+      {
+        "day": "2026-12-08",
+        "hub_views": 73,
+        "hub_sessions": 55,
+        "tile_clicks": {
+          "deposit_carousel": 19
+        },
+        "button_clicks": {
+          "bio_hub_deposit": 14,
+          "bio_hub_letters": 6
+        },
+        "hub_no_click": null,
+        "hub_no_click_provisional": true
+      }
+    ],
+    "issues": {
+      "conflicting_tags": 0,
+      "unknown_source": 0,
+      "unknown_medium": 0,
+      "campaign": 0,
+      "content": 1
+    },
+    "rows": [
+      {
+        "utm_content": "bio_hub_deposit",
+        "template_slug": null,
+        "sessions": 14,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      },
+      {
+        "utm_content": "bio_hub",
+        "template_slug": null,
+        "sessions": 25,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      },
+      {
+        "utm_content": "deposit_carousel",
+        "template_slug": "security-deposit-accounting-request",
+        "sessions": null,
+        "draft_starts": 6,
+        "checkout_starts": 6,
+        "paid_mailings": null,
+        "excluded_test": 3
+      },
+      {
+        "utm_content": "deposit_carousel",
+        "template_slug": null,
+        "sessions": 13,
+        "draft_starts": null,
+        "checkout_starts": null,
+        "paid_mailings": null,
+        "excluded_test": null
+      }
+    ]
+  }
+}

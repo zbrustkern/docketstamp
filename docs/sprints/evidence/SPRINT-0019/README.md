@@ -2,9 +2,41 @@
 
 [Open the tagged hub](https://staging.docketstamp.com/ig?utm_source=instagram&utm_medium=organic_social&utm_campaign=docketstamp_launch&utm_content=bio_hub) · [Publishing instructions](../../../acquisition/2026-12-08-instagram-hub.md) · [Initial evidence](e6bc1ce.md)
 
-## Final staging build for Antigravity
+## December 8 remediation for independent review
 
-**Review commit `4f93dff218c5c79ea172a020af90b6d2e8ac6599`** on staging. Firebase confirmed 100% traffic to `build-2026-12-09-004` on December 8 at 6:44 pm Chicago time. The only application difference from the checkout candidate below is layout styling in the hub page. Checkout and payment were tested on the preceding commit. The final commit passed a fresh staging-configured build, TypeScript and all 32 hub suite tests.
+Review `0e4b8011b89056ff07056d261ec2d8f13c0548e7` against the prior staging build `4f93dff`. The [publishing and rollback guide](../../../acquisition/2026-12-08-instagram-hub.md) explains how to read the new diagnostics and recover a retired post. Production stays disabled.
+
+### Launch artwork and final build
+
+Firebase reported 100% staging traffic on `build-2026-12-09-008` at 7:22 pm Chicago time. The supplied 1024×1280 JPEG passed the strict decoder. Revision 7 exposed clipped edges from center cropping. The final version fits the complete artwork within navy margins, preserving the stamp, headline and disclosure. Revision 8 serves a 600×600 WebP (13,050 bytes, no EXIF) as the first tile, followed by eight synthetic staging samples. The original JPEG was not committed.
+
+- [WebKit 390 px](0e4b801-webkit-390.png) and [Chrome 320 px](0e4b801-chrome-320.png). Both engines at both widths passed the [tile check](carousel.cjs) with “Moved out a month ago. Still no deposit.” and the exact tagged security-deposit destination.
+- [Checkout evidence](0e4b801-checkout.json) shows one additional session, draft, checkout and excluded Stripe sandbox payment on `deposit_carousel`, zero conflicting tags and HTTP 200 confirmation. The original touch stayed `bio_hub`. No live charge or production mail.
+- The clean final commit passed TypeScript and 12 targeted suites, including 44 hub and 36 attribution tests. The prior Google Fonts fetch failure on the first corrective build cleared on retry without code changes.
+
+### Reporting
+
+Only eligible original `bio_hub` entries request session records. A missing document increments `missing_projections` once per distinct eligible session. Invalid, stale or inconsistent records count separately. Neither changes unrelated session coverage. Actual read errors, omitted Firestore snapshots and budget exhaustion still raise `ig_join_unavailable`. The isolated full-day fixtures passed the same cases that previously degraded a complete range. Financial coverage remains independent.
+
+### Privacy and automation
+
+For a shared bio visit with GPC, ad measurement disabled, marketing denied or inaccessible session storage, the destination can supply its ordinary tagged entry. The hub skips its own entry and does not create a click marker. Visits that never continue can remain unobserved. The Google flag can also reflect GPC, so the fix retains the existing privacy checks.
+
+On the first corrective build, staging forwarded the same generic user agent for the visitor and crawler fixtures. The client now forwards a one-bit automation hint on hub telemetry from recognizable crawler user agents. The server may exclude such traffic. The hint cannot override server detection, identify visitors or grant access. This is a heuristic. Crawlers that impersonate ordinary browsers may remain indistinguishable.
+
+[Seven staged browser probes](ed814b6-privacy.json) on `ed814b6` used the same telemetry code as the final image-only correction. The four restricted cases each emitted one destination entry and zero hub events. The crawler’s two events were classified as suspected bot and excluded. A deliberately dropped view added one missing projection. Two such test cases across the two corrective builds account for the two diagnostic records. Only the existing pre-cutover gap remained. The [browser check](privacy.cjs) records aggregate-safe values.
+
+### Publishing recovery
+
+On `e3e7faf` the publisher rejected a title containing a tracking number. A synthetic edit removed two existing placements and published an educational title with `ds_certified` at revision 5. A publisher attempt to restore retired codes failed with 409. The staging-only operator dry run identified protected revision 4 and nine tiles. Applying the same precondition restored all nine under revision 6. Their manifest digest matched the original and the HTML referenced every restored code and image. The original reader key and coverage timestamps were unchanged.
+
+### Remaining checks
+
+Use a physical iPhone for Instagram and Safari, including actual wallet availability. No physical iPhone was available. Zeke will arrange the independent follow-up review. The full test command still stops at the baseline Google Ads destination finding. No production deployment, reader rotation, credential transfer or profile change was performed.
+
+## Earlier staging validation before remediation
+
+**Previous commit `4f93dff218c5c79ea172a020af90b6d2e8ac6599`** on staging. Firebase confirmed 100% traffic to `build-2026-12-09-004` on December 8 at 6:44 pm Chicago time. The only application difference from the checkout candidate below is layout styling in the hub page. Checkout and payment were tested on the preceding commit. The final commit passed a fresh staging-configured build, TypeScript and all 32 hub suite tests.
 
 - [Chrome at 390 px](4f93dff-chrome-390.png) and [WebKit at 320 px](4f93dff-webkit-320.png) show synthetic staging posts. Both engines passed at both widths. Back navigation through the directory, carousel and deposit button kept one session and the original hub touch. Fast taps before hydration preserved both tags and plain links worked without JavaScript. No page errors or advertising tag requests were observed on the hub.
 - Enlarging text to 200% at 320 px had previously expanded the page to 357 px. The fix allows the wordmark to wrap and the grid to switch to one column. [All eight combinations](4f93dff-reflow.json) passed the [reflow test](reflow.cjs). Keyboard focus was visible and Enter recorded one activation.
