@@ -71,6 +71,10 @@ test('authenticated conditional publication, immutable bytes, retries and retent
   assert.equal((await put([first],'"2"')).status,409);
   assert.equal((await put(nine.slice(0,1),'"2"')).status,200);
   assert(await validSelection('local','r1','tile',first.utm_content,first.destination));
+  for (const revision of ['r0','r1','r3'])
+    assert(await validSelection('local',revision,'button','bio_hub_letters','/letters'));
+  assert(!await validSelection('local','r4','button','bio_hub_letters','/letters'));
+  assert(!await validSelection('local','r1','button','bio_hub_letters',first.destination));
   assert(!await validSelection('local','r1','tile',first.utm_content,'/letters'));
   assert(!await validSelection('staging','r1','tile',first.utm_content,first.destination));
   assert(await publishedImage('local',image));

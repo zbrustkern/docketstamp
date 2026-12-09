@@ -48,7 +48,7 @@ import { EntrySource } from '@/lib/types';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
 import { evaluateTemplateAvailability, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
 import { TemplateLocationFields } from './TemplateLocationFields';
-import { emitBusinessEvent } from '@/lib/admin-console/measurement/client';
+import { drainIgObservations, emitBusinessEvent } from '@/lib/admin-console/measurement/client';
 import { useAuth } from '@/context/AuthContext';
 import { resolveHistoryNavigation, safeWorkflowUrl, writeWorkflowHistory, workflowStepFromHistoryState, type WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
 import { isAddressEvidenceCurrent, isCurrentAddressVerificationResponse, type AddressVerificationEvidence, type VerifiedAddressRole } from '@/lib/docket/address-verification-client';
@@ -73,7 +73,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   useEffect(() => {
     // The inner workspace removes query parameters from history. The layout
     // tracker may still be suspended when the workspace hydrates first.
-    try { captureCurrentAcquisition(); } catch { /* Measurement cannot block editing. */ }
+    try { drainIgObservations(); captureCurrentAcquisition(); } catch { /* Measurement cannot block editing. */ }
     setMounted(true);
   }, []);
   const notice = propNotice || (slug ? getNoticeBySlug(slug) : undefined);

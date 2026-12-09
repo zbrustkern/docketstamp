@@ -50,7 +50,7 @@ import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-
 import { loadStripe, Stripe } from '@stripe/stripe-js';
 import { trackFunnelEvent } from '@/lib/telemetry';
 import { EntrySource } from '@/lib/types';
-import { emitBusinessEvent, getBusinessJourneyId, getBusinessSessionId } from '@/lib/admin-console/measurement/client';
+import { drainIgObservations, flushBusinessEventQueue, emitBusinessEvent, getBusinessJourneyId, getBusinessSessionId } from '@/lib/admin-console/measurement/client';
 import { hasExplicitMarketingConsent } from '@/lib/admin-console/measurement/privacy';
 import { checkoutErrorMessage, isTemplateAvailabilityError } from '@/lib/docket/checkout-errors';
 import type { AddressVerificationEvidence } from '@/lib/docket/address-verification-client';
@@ -615,7 +615,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         }
       }
 
+      drainIgObservations();
       const acquisition = pinCurrentAcquisition();
+      drainIgObservations();
+      void flushBusinessEventQueue();
       const res = await fetch('/api/docket/lock-and-intent', {
         method: 'POST',
         headers,

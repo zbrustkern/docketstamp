@@ -8,6 +8,14 @@ import { reportFailure } from './social-handler';
 
 const pageSize = 1000;
 export class ReadLimit extends Error { name = 'ReadLimit'; }
+async function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ReadLimit()), Math.max(0, deadline - Date.now()));
+    })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
 export async function readPages(query: FirebaseFirestore.Query, fields: string[], budget: { left: number; deadline: number }) {
   const rows: RecordData[] = [];
   let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
@@ -15,7 +23,7 @@ export async function readPages(query: FirebaseFirestore.Query, fields: string[]
     if (Date.now() >= budget.deadline) throw new ReadLimit();
     const limit = Math.min(pageSize,budget.left + 1);
     const q = query.orderBy('__name__').select(...fields).limit(limit);
-    const page = await (cursor ? q.startAfter(cursor) : q).get();
+    const page = await beforeDeadline((cursor ? q.startAfter(cursor) : q).get(), budget.deadline);
     budget.left -= page.size;
     if (budget.left < 0) throw new ReadLimit();
     rows.push(...page.docs.map(d => d.data()));
@@ -77,12 +85,12 @@ export async function loadSocial(range: Range, env: string): Promise<Evidence> {
 }
 
 /** Hub failures never erase funnel or financial evidence. Cohorts are independent of the click window. */
-export async function loadIgSocial(range: Range, env: string, entries: RecordData[]): Promise<Partial<Evidence>> {
+export async function loadIgSocial(range: Range, env: string, entries: RecordData[], source = db): Promise<Partial<Evidence>> {
   if (!igEnabled(env)) return {};
   const started = Date.now(), budget = { left: 80000, deadline: started + 15000 };
   const start = new Date(range.start).toISOString(), end = new Date(range.end).toISOString();
   const result: Partial<Evidence> = { igEvents: [], igCohorts: [], igProjections: new Map() };
-  const scoped = (name: string) => db.collection(name).where('environment', '==', env);
+  const scoped = (name: string) => source.collection(name).where('environment', '==', env);
   const settled = await Promise.allSettled([
     readPages(scoped('business_events_v1').where('eventName', 'in', [...IG_EVENTS]).where('occurredAt', '>=', start)
       .where('occurredAt', '<', end).orderBy('occurredAt'),
@@ -102,14 +110,18 @@ export async function loadIgSocial(range: Range, env: string, entries: RecordDat
     for (let i = 0; i < ids.length; i += 100) {
       if (Date.now() >= budget.deadline) throw new ReadLimit();
       const batch = ids.slice(i,i + 100);
-      const docs = await db.getAll(...batch.map(id => db.collection('ig_hub_sessions_v1').doc(igProjectionId(env,id))));
-      docs.forEach((doc,index) => {
+      const sessions = new Map(batch.map(id => [igProjectionId(env,id),id]));
+      const docs = await beforeDeadline(source.getAll(...[...sessions.keys()].map(id => source.collection('ig_hub_sessions_v1').doc(id)),
+        { fieldMask: ['environment','classification','eligible','inconsistent','firstViewAt','firstSelectionAt','lastActivityAt','selection','pin'] }), budget.deadline);
+      for (const doc of docs) {
+        const id = sessions.get(doc.id);
         const p = doc.data() as IgProjection | undefined;
-        if (p?.environment === env) {
-          result.igProjections!.set(batch[index],p);
+        if (id && p?.environment === env) {
+          result.igProjections!.set(id,p);
           if (p.inconsistent) result.igJoinFailure = true;
         } else result.igJoinFailure = true;
-      });
+      }
+      if (batch.some(id => !result.igProjections!.has(id))) result.igJoinFailure = true;
     }
   } catch (error) { result.igJoinFailure = true; reportFailure('ig_join',env,started,error); }
   return result;

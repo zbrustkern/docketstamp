@@ -2,7 +2,7 @@
 
 import { AttributionTouchSchema, EventEnvelopeSchema } from '@/lib/admin-console/contracts';
 import { readAttributionLedger } from './attribution';
-import { pinCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
+import { FIRST_KEY, pinCurrentAcquisition, readCurrentAcquisition } from '@/lib/acquisition-client';
 import { igInitialTouch, readIgState, saveIgState, igClientAllowed } from '@/lib/social/ig-state';
 import { isIgEvent, igProperties } from '@/lib/social/ig-contract';
 import { installIgEarly } from '@/lib/social/ig-early';
@@ -91,6 +91,7 @@ function normalizeQueueRows(rows: unknown[]): QueueItem[] {
     if (!Number.isFinite(queuedAt) || now - queuedAt > MAX_AGE_MS || queuedAt > now + 60_000) continue;
     const envelope = compactEventForTransport(candidate.envelope);
     if (!envelope) continue;
+    if ((isIgEvent(String(envelope.eventName)) || String(envelope.eventId).startsWith('entry_sess_')) && !igClientAllowed()) continue;
     valid.push({
       envelope,
       queuedAt,
@@ -205,7 +206,6 @@ function eventForMilestone(params: {
   safeProperties?: Record<string, string | number | boolean | null>;
   logicalKey?: string;
 }) {
-  if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) pinCurrentAcquisition();
   const sessionId = getBusinessSessionId();
   const journeyId = getBusinessJourneyId(params.noticeId);
   const logicalKey = `${sessionId}:${params.logicalKey || `${params.eventName}:${journeyId}:${params.draftRevision ?? 0}:${params.checkoutAttemptId || ''}`}`;
@@ -355,11 +355,13 @@ export function drainIgObservations(): void {
     if (!state || !state.queue.length) return;
     const existing = readCurrentAcquisition().snapshot;
     const initial = igInitialTouch(state) || (state.arrival === 'bare' ? {
-      touchId: 'touch_' + state.displayId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
+      touchId: 'touch_' + state.sessionId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
       source: 'direct' as const, medium: 'none' as const, entrySurface: 'public_information' as const,
       evidence: 'no_referrer' as const, issues: [], clicks: [], social: { state: 'no_utm' as const, landing: '/ig' },
     } : null);
-    const snapshot = { schemaVersion: 2 as const, firstObserved: existing.firstObserved || initial, currentSession: initial,
+    let first = existing.firstObserved;
+    try { first = sanitizeAcquisition(JSON.parse(localStorage.getItem(FIRST_KEY) || 'null')?.snapshot).firstObserved || first; } catch {}
+    const snapshot = { schemaVersion: 2 as const, firstObserved: first || initial, currentSession: initial,
       persistence: 'session_only' as const, missingReasons: [] };
     const queue = readQueue();
     for (const observation of state.queue) {
@@ -386,19 +388,20 @@ export function drainIgObservations(): void {
 }
 export function adoptIgCapture() {
   if (typeof window === 'undefined' || !igClientAllowed()) return;
-  const w = window as typeof window & { __dsIg?: { wake?: () => void } };
+  const w = window as typeof window & { __dsIg?: { stop: () => void; wake?: () => void } };
   if (window.location.pathname === '/ig') installIgEarly(placementWords, ['/letters', ...Object.keys(jobs).map(p => '/send/' + p)]);
+  else if (w.__dsIg) { w.__dsIg.stop(); delete w.__dsIg; }
   if (w.__dsIg) w.__dsIg.wake = () => { drainIgObservations(); void flushBusinessEventQueue(); };
   drainIgObservations();
 }
 export function emitBusinessEvent(params: Parameters<typeof eventForMilestone>[0]): void {
   if (typeof window === 'undefined') return;
   try {
-    if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) pinCurrentAcquisition();
     drainIgObservations();
+    if (['draft_edit_started', 'checkout_viewed'].includes(params.eventName)) { pinCurrentAcquisition(); drainIgObservations(); }
     const envelope = compactEventForTransport(eventForMilestone(params));
     if (!envelope) return;
-    if (params.eventName === 'entry_viewed' && readIgState(getBusinessSessionId())?.arrival === 'eligible') {
+    if (params.eventName === 'entry_viewed' && readIgState(getBusinessSessionId())?.entryQueued) {
       void flushBusinessEventQueue(); return;
     }
     const queue = readQueue();

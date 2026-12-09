@@ -41,7 +41,12 @@ export async function readHub(env:string):Promise<Manifest> {
 }
 export async function validSelection(env:string,revision:string,kind:string,content:string,destination:string) {
   if (!igEnabled(env) || !/^r(0|[1-9]\d{0,12})$/.test(revision)) return false;
-  if (kind === 'button') return buttons.has(content) && buttons.get(content) === destination;
+  if (kind === 'button') {
+    if (!buttons.has(content) || buttons.get(content) !== destination) return false;
+    if (revision === 'r0') return true;
+    const rendered = (await history(env,revision).get()).data();
+    return !!rendered && !expired(rendered.expiresAt);
+  }
   if (kind !== 'tile' || !isPublicPlacement(content)) return false;
   const data = (await history(env,revision).get()).data();
   return !!data && !expired(data.expiresAt) && data.tiles.some((t:Tile) =>

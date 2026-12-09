@@ -2,7 +2,7 @@ import { igReport } from './ig-report';
 import { resolvedIgContent, type IgProjection } from '../social/ig-projection';
 import { igEnabled } from '../social/ig-enabled';
 import { orderMailTier } from '../admin-console/finance/mail-tier';
-import { publicLabel, SocialSchema, template, templateFor } from './social-touch';
+import { isPublicPlacement, publicLabel, SocialSchema, template, templateFor } from './social-touch';
 
 export const timezone = 'America/Chicago';
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short' });
@@ -47,6 +47,14 @@ function dimensions(record: RecordData, reader: Reader) {
     template_slug: template(record.noticeType ?? record.noticeId) ?? (link ? templateFor(link.landing) : null),
   };
 }
+export function resolveHubEntry(record: RecordData, projection?: IgProjection): RecordData {
+  const social = record.acquisitionV2?.currentSession?.social;
+  const content = record.eventName === 'entry_viewed' && social?.landing === '/ig' && social.state === 'tagged' &&
+    social.source === 'instagram' && social.medium === 'organic_social' && social.campaign === 'docketstamp_launch' && !social.conflict
+    ? resolvedIgContent(projection) : null;
+  return content && isPublicPlacement(content) ? { ...record, acquisitionV2: { ...record.acquisitionV2,
+    currentSession: { ...record.acquisitionV2.currentSession, social: { ...social, content } } } } : record;
+}
 function emptyRow(day: string, dims: ReturnType<typeof dimensions>) {
   return { day, ...dims, sessions: 0, draft_starts: 0, checkout_starts: 0, paid_mailings: 0,
     paid_by_tier: { first_class: 0, certified: 0, certified_return_receipt: 0 },
@@ -60,7 +68,7 @@ function coverage(range: Range, cutoff: number) {
     gaps: gapEnd <= range.start ? [] : [{ start: new Date(range.start).toISOString(), end: new Date(gapEnd).toISOString(), reason: 'pre_cutover' }] };
 }
 
-export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string) {
+export function socialReport(range: Range, evidence: Evidence, reader: Reader, environment: string, hubEnabled = igEnabled(environment)) {
   const cutoff = Date.parse(reader.reliableSince || '');
   const problems = { invalid_money: 0, ambiguous_capture: 0, unverified_classification: 0,
     adjustment_mismatch: 0, free_authority_mismatch: 0, source_unavailable: Number(!!evidence.financialFailure) };
@@ -91,13 +99,7 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     const metric = metrics.get(e.eventName);
     if (!metric || !e.sessionId || !inWindow(e.occurredAt) || e.environment !== environment || e.emitter !== 'client' ||
       e.classification?.primary !== (environment === 'production' ? 'customer' : 'automated_test')) continue;
-    const originalSocial = e.acquisitionV2?.currentSession?.social;
-    const content = igEnabled(environment) && e.eventName === 'entry_viewed' && originalSocial?.landing === '/ig' &&
-      originalSocial?.state === 'tagged' && originalSocial.source === 'instagram' && originalSocial.medium === 'organic_social' &&
-      originalSocial.campaign === 'docketstamp_launch' && !originalSocial.conflict
-      ? resolvedIgContent(evidence.igProjections?.get(e.sessionId)) : null;
-    if (content) e = { ...e, acquisitionV2: { ...e.acquisitionV2, currentSession: { ...e.acquisitionV2.currentSession,
-      social: { ...originalSocial, content } } } };
+    if (hubEnabled) e = resolveHubEntry(e, evidence.igProjections?.get(e.sessionId));
     const dims = dimensions(e, reader);
     if (dims.bucket !== 'campaign') continue;
     const key = JSON.stringify([metric,e.sessionId,metric === 'sessions' ? null : dims.template_slug]);
@@ -178,7 +180,7 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     row(auth.authorizedAt, order).excluded_free++;
   }
   const status = coverage(range, cutoff);
-  const hub = igReport(range, igEnabled(environment) ? evidence : { ...evidence, igEvents: [], igCohorts: [], igFailure: true }, reader, environment, evidence.asOf ?? Date.now());
+  const hub = igReport(range, hubEnabled ? evidence : { ...evidence, igEvents: [], igCohorts: [], igFailure: true }, reader, environment, evidence.asOf ?? Date.now());
   const attributionStatus = evidence.igJoinFailure ? { ...status, status: 'partial', gaps: [...status.gaps,
     { start: new Date(range.start).toISOString(), end: new Date(range.end).toISOString(), reason: 'ig_join_unavailable' }] } : status;
   const incomplete = Object.values(problems).some(Boolean);

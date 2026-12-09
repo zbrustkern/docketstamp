@@ -24,9 +24,9 @@ function Tracker() {
   }, [pathname]);
   const search = useSearchParams();
   useEffect(() => {
+    adoptIgCapture();
     const surface = acquisitionSurface(pathname);
     if (!surface) return;
-    adoptIgCapture();
     captureCurrentAcquisition();
     emitBusinessEvent({ eventName: 'entry_viewed', entrySurface: surface, logicalKey: 'session-entry' });
   }, [pathname, search]);

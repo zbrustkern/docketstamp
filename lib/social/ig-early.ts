@@ -43,14 +43,20 @@ export function installIgEarly(words: string[], paths: string[]) {
     let sessionId = sessionStorage.getItem(sessionKey);
     const arrival = clean(new URL(location.href), 'bio_hub') ? 'eligible' : !location.search ? 'bare' : 'other';
     if (!sessionId || now - last >= 1800000) { sessionId = id('sess'); state = null; }
-    // An unrelated current acquisition cannot inherit an old hub transition.
+    // Decide the hub session before observations are queued, including a pre-hydration exit.
     const current = JSON.parse(sessionStorage.getItem('docketstamp_current_touch_v2') || 'null')?.snapshot?.currentSession;
-    if (!display && arrival === 'eligible' && current && current.sessionId === sessionId &&
-        !(state?.sessionId === sessionId && state.arrival === 'eligible')) { sessionId = id('sess'); state = null; }
+    const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const restoration = navigation?.type === 'reload' || navigation?.type === 'back_forward';
+    const continuity = state?.sessionId === sessionId && state.arrival === arrival && (restoration ||
+      arrival === 'eligible' && current?.social?.content === 'bio_hub');
+    if (!display && current?.sessionId === sessionId && !continuity) {
+      sessionId = id('sess'); state = null;
+    }
     sessionStorage.setItem(sessionKey, sessionId);
     sessionStorage.setItem(activityKey, String(now));
-    if (!state || state.sessionId !== sessionId || now - state.lastAt >= 1800000) {
-      state = { sessionId, arrival, sequence: 0, lastAt: now, startedAt: now, queue: [], accepted: [] };
+    if (!state || state.sessionId !== sessionId) {
+      state = { sessionId, arrival: display ? 'other' : arrival, sequence: 0, lastAt: now, startedAt: now, queue: [], accepted: [],
+        ...(display ? { displayId: display, revision } : {}) };
     }
     if (!display) {
       display = id('display');
@@ -61,6 +67,7 @@ export function installIgEarly(words: string[], paths: string[]) {
       save(state);
       if (w.__dsIg) w.__dsIg.display = display;
     }
+    state.lastAt = now; save(state);
     return state;
   };
   const wake = () => w.__dsIg?.wake?.();

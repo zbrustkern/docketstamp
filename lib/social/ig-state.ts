@@ -6,8 +6,8 @@ import type { AcquisitionTouch } from '../acquisition';
 export const IG_KEY = 'docketstamp_ig_v1';
 export type IgObservation = { eventId: string; occurredAt: string; sessionId: string; eventName: string; safeProperties: Record<string, string | number | boolean | null> };
 export type IgState = {
-  sessionId: string; arrival: 'eligible' | 'bare' | 'other'; sequence: number; lastAt: number; startedAt: number;
-  entryQueued?: boolean; displayId: string; revision: string; queue: IgObservation[]; selection?: IgChoice; pin?: IgChoice;
+  entryQueued?: boolean; sessionId: string; arrival: 'eligible' | 'bare' | 'other'; sequence: number; lastAt: number; startedAt: number;
+  displayId: string; revision: string; queue: IgObservation[]; selection?: IgChoice; pin?: IgChoice;
   transition?: IgChoice & { at: number }; accepted: IgChoice[];
 };
 export function igClientAllowed() {
@@ -22,20 +22,22 @@ export function readIgState(sessionId?: string): IgState | null {
     if (!igClientAllowed()) { clearIgState(); return null; }
     const s = JSON.parse(sessionStorage.getItem(IG_KEY) || 'null');
     if (!s) return null;
-    if (sessionId && s.sessionId !== sessionId || !Number.isFinite(s.lastAt) || Date.now() - s.lastAt >= 1800000 || s.lastAt > Date.now() + 60000) {
+    if (sessionId && s.sessionId !== sessionId || !Number.isFinite(s.lastAt) || (!sessionId && Date.now() - s.lastAt >= 1800000) || s.lastAt > Date.now() + 60000) {
       clearIgState(); return null;
     }
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(s.sessionId) || !Number.isFinite(s.startedAt) ||
       !IgViewSchema.safeParse({ displayId: s.displayId, revision: s.revision, sequence: 0, arrival: s.arrival }).success ||
       !Number.isSafeInteger(s.sequence) || s.sequence < 0 || s.sequence > 1000000 || !Array.isArray(s.queue) || s.queue.length > 100 || !Array.isArray(s.accepted) || s.accepted.length > 100) return null;
     if (s.selection && !IgChoiceSchema.safeParse(s.selection).success || s.pin && !IgChoiceSchema.safeParse(s.pin).success) return null;
+    s.lastAt = Date.now();
+    saveIgState(s);
     return s;
   } catch { return null; }
 }
 export function saveIgState(state: IgState) { try { sessionStorage.setItem(IG_KEY, JSON.stringify(state)); return true; } catch { return false; } }
 export function igInitialTouch(state: IgState): AcquisitionTouch | null {
   if (state.arrival !== 'eligible') return null;
-  return { touchId: 'touch_' + state.displayId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
+  return { touchId: 'touch_' + state.sessionId, sessionId: state.sessionId, observedAt: new Date(state.startedAt).toISOString(),
     source: 'instagram', medium: 'social', entrySurface: 'public_information', evidence: 'campaign_parameters', issues: [], clicks: [],
     social: { state: 'tagged', landing: '/ig', source: 'instagram', medium: 'organic_social', campaign: 'docketstamp_launch', content: 'bio_hub' } };
 }
@@ -43,7 +45,7 @@ export function igInitialTouch(state: IgState): AcquisitionTouch | null {
 export function applyIgNavigation(current: AcquisitionTouch | null, sessionId: string, path: string, search: string,
   replay: boolean): { current: AcquisitionTouch | null; continuous: boolean } {
   const state = readIgState(sessionId);
-  if (!state || !eligibleIgTouch(current)) return { current, continuous: false };
+  if (!state || state.arrival !== 'eligible' || !eligibleIgTouch(current)) return { current, continuous: false };
   const q = new URLSearchParams(search);
   const clean = (content: string) => [...q].length === 4 && q.getAll('utm_source').length === 1 && q.get('utm_source') === 'instagram' &&
     q.get('utm_medium') === 'organic_social' && q.get('utm_campaign') === 'docketstamp_launch' && q.get('utm_content') === content;
