@@ -1,6 +1,6 @@
 # SPRINT-0021 — Geographic availability and nationwide credit dispute hold
 
-**Active · December 12, 2026 · Codex only · Implementation and staging authorized**
+**Deployed · December 12, 2026 · [Production evidence](evidence/SPRINT-0021/README.md#production-cutover--december-12-2026)**
 
 [Chapter 0001 — Reliable commerce and customer continuity](../chapters/CHAPTER-0001-reliable-commerce-and-customer-continuity.md) · [Master specification](../DOCKETSTAMP_MASTER_BUILD_SPEC.md) · [Agentic expansion](../DOCKETSTAMP_AGENTIC_EXPANSION.md) · [Planning record](drafts/SPRINT-0021-MERGE-NOTES.md)
 
@@ -109,4 +109,4 @@ After enforcement is verified, handle terminology independently. Replace the two
 
 ## Open decisions
 
-Zeke approved implementation through staging. Production remains pending. At kickoff identify the authorized administrator, counsel contact and campaign access. Before promotion record the compatible recovery build or the tested forward repair procedure.
+Production rollout approved and verified. See the [release record](evidence/SPRINT-0021/README.md) for cutoffs and recovery. Counsel and campaigns remain separate.

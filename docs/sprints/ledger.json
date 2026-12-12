@@ -183,8 +183,8 @@
       "status": "active",
       "chapter_id": "CHAPTER-0001",
       "run_id": "2026-12-12-first-party-measurement",
-      "approval_status": "local_implementation",
-      "updated_at": "2026-12-12T09:46:19-06:00"
+      "approval_status": "production_approved",
+      "updated_at": "2026-12-12T10:06:00-06:00"
     },
     {
       "id": "SPRINT-0021",
@@ -193,8 +193,8 @@
       "status": "active",
       "chapter_id": "CHAPTER-0001",
       "run_id": "2026-12-12-availability",
-      "approval_status": "implementation_and_staging_only",
-      "updated_at": "2026-12-12T08:37:31-06:00"
+      "approval_status": "production_approved",
+      "updated_at": "2026-12-12T10:06:00-06:00"
     }
   ]
 }

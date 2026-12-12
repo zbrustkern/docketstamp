@@ -1,6 +1,6 @@
 # SPRINT-0020 — First-party search discovery and paid mailing measurement
 
-**Planned · December 12, 2026 · Codex only**
+**Active · December 12, 2026 · Codex only**
 
 [Chapter 0001 — Reliable commerce and customer continuity](../chapters/CHAPTER-0001-reliable-commerce-and-customer-continuity.md) · [Master specification](../DOCKETSTAMP_MASTER_BUILD_SPEC.md) · [Agentic expansion](../DOCKETSTAMP_AGENTIC_EXPANSION.md)
 

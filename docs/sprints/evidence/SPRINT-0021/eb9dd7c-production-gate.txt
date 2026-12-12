@@ -1,0 +1,6 @@
+{ revision: 2, active: 8 }
+390 keyboard, denials, automatic editor, TX carryover and width passed
+1280 keyboard, denials, automatic editor, TX carryover and width passed
+320 keyboard, denials, automatic editor, TX carryover and width passed
+TX residence with California Roku recipient passed
+Library, terms, disclaimer and credit hold passed
