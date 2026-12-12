@@ -672,6 +672,17 @@
       "owner": "order compatibility",
       "reason": "Historical processing status is retained for read-only order status compatibility; the page presents provider submission and postal events separately.",
       "retirement": "Retire after historical order statuses and readers are migrated; do not remove compatibility before persisted records are reconciled."
+    },
+    {
+      "id": "docketstamp-paid-order-verified-destination",
+      "file": "lib/admin-console/advertising/web-purchase.ts",
+      "category": "unverified_analytics_destination",
+      "match": "^AW-18474411963$",
+      "context": "^export const WEB_PURCHASE_DESTINATION = 'AW-18474411963/F26fCPmG2rUdELvPpOlE';$",
+      "maxMatches": 1,
+      "owner": "DocketStamp acquisition",
+      "reason": "On 2026-12-12 the Google Ads event snippet for DocketStamp Paid Order matched this exact destination. The account is shared. The primary Purchase - Verified Payment action is separate. This match verifies identity only. The DocketStamp action is secondary and still reported Misconfigured. See docs/sprints/evidence/SPRINT-0020/ADS.md.",
+      "retirement": "Remove on any label, action, account, ownership or destination change. Reverify the exact snippet and action before enabling additional spend."
     }
   ]
 }

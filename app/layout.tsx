@@ -32,6 +32,9 @@ const isStaging =
   appUrl.includes("staging") ||
   process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.includes("staging");
 
+// Public Search Console proof for the canonical HTTPS property only.
+const verifySearchConsole = process.env.ENVIRONMENT === "production" && !isStaging &&
+  process.env.NEXT_PUBLIC_APP_URL === "https://docketstamp.com";
 const metaDomainVerification = process.env.NEXT_PUBLIC_META_DOMAIN_VERIFICATION;
 
 const rootShareMetadata = publicShareMetadata({
@@ -74,7 +77,10 @@ export const metadata: Metadata = {
         index: true,
         follow: true,
       },
-  ...(metaDomainVerification ? { verification: { other: { "facebook-domain-verification": metaDomainVerification } } } : {}),
+  verification: {
+    ...(verifySearchConsole ? { google: "aumAiUdkbXWnLrh619aqp-oNF_mi5CBNb0Wt1FJqs7c" } : {}),
+    ...(metaDomainVerification ? { other: { "facebook-domain-verification": metaDomainVerification } } : {}),
+  },
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "32x32" },
