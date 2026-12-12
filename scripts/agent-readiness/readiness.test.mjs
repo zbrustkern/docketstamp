@@ -1,3 +1,4 @@
+import { assertNoOverflow, FAILURE_CODES, waitForPageStyles } from './browser.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -40,6 +41,31 @@ test('diagnostics discard error messages and untrusted metadata', () => {
   assert.equal(diagnostic(timeout).failureCode, 'TIMEOUT');
   assert.equal(diagnostic(null, { step: 'cass', width: 390, httpStatus: 422, build: 'abcdef123', policyRevision: 12 }).httpStatus, 422);
 });
+test('HTML check assertions map to specific redacted failure codes', () => {
+  const secret = 'pi_private_secret_address_cookie';
+  assert.equal(FAILURE_CODES.get('JS-disabled horizontal overflow'), 'HORIZONTAL_OVERFLOW');
+  for (const message of [
+    'Loading-only or empty first response', 'Non-canonical public URL', 'Missing self-help disclosure',
+    'Invalid JSON-LD', 'Global Product markup remains', 'Withdrawn offer leak', 'Missing job schema',
+    'Missing direct tier link', 'Price absent from first-response body', 'Schema price mismatch',
+    'Missing specimen/footer', 'JS-disabled horizontal overflow',
+  ]) {
+    const code = FAILURE_CODES.get(message);
+    assert.ok(code && code !== 'CHECK_FAILED', `Expected mapped code for: ${message}`);
+  }
+  for (const code of FAILURE_CODES.values()) assert.match(code, /^[A-Z0-9_]+$/);
+  assertNoOverflow({ overflow: false });
+  let overflowError;
+  try { assertNoOverflow({ overflow: true }); } catch (error) { overflowError = error; }
+  assert.ok(overflowError);
+  const diag = diagnostic(overflowError, { route: '/?token=' + secret, step: 'html-validation', width: 320, httpStatus: 200, build: 'abcdef123', policyRevision: 12 });
+  assert.equal(diag.failureCode, 'HORIZONTAL_OVERFLOW');
+  assert.equal(diag.routeTemplate, '/');
+  assert.equal(diag.width, 320);
+  assert.equal(JSON.stringify(diag).includes(secret), false);
+  // Unregistered errors with the same message still resolve as RUNNER_ERROR.
+  assert.equal(diagnostic(new Error('JS-disabled horizontal overflow')).failureCode, 'RUNNER_ERROR');
+});
 test('frozen body and separate sender/recipient blocks must each match', () => {
   const sender = { name: 'Synthetic Sender', addressLine1: '1 Test St', addressLine2: 'Unit A', city: 'Test', state: 'IL', zip: '60000', country: 'US' };
   const recipient = { ...sender, name: 'Synthetic Recipient' };
@@ -59,4 +85,10 @@ test('public listing requires a possible residence and independent eligible prop
   assert.equal(expectedListing({ ...entry, residenceRules: [allow('TX'), allow('DC')] }), false);
   assert.equal(expectedListing({ ...entry, propertyRules: [allow()] }), false);
   assert.equal(expectedListing({ ...entry, category: 'cancellation', propertyRules: [] }), true);
+});
+
+test('stylesheet readiness propagates timeouts and missing styles', async () => {
+  const error = Object.assign(new Error('offline'), { name: 'TimeoutError' });
+  await assert.rejects(waitForPageStyles({ waitForLoadState: async () => { throw error; } }), e => diagnostic(e).failureCode === 'TIMEOUT');
+  await assert.rejects(waitForPageStyles({ waitForLoadState: async () => {}, evaluate: async () => false }), e => diagnostic(e).failureCode === 'STYLESHEET_FAILURE');
 });

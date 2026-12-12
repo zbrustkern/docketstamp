@@ -26,8 +26,25 @@ export function expectedListing(entry) {
 }
 const TIERS = { first_class: 1295, certified: 1995, certified_return_receipt: 2795 };
 const assertionErrors = new WeakSet();
-const FAILURE_CODES = new Map([
+export const FAILURE_CODES = new Map([
   ['Non-success HTML response', 'HTTP_FAILURE'], ['Journey entry failed', 'HTTP_FAILURE'],
+  ['Current policy unavailable; cannot claim HTML parity', 'POLICY_UNAVAILABLE'],
+  ['Invalid policy response', 'INVALID_POLICY'], ['Missing policy template', 'MISSING_POLICY_TEMPLATE'],
+  ['Missing robot rules', 'MISSING_ROBOTS'], ['Private crawler path allowed', 'PRIVATE_ROBOTS_ALLOWED'],
+  ['Public crawler path blocked', 'PUBLIC_ROBOTS_BLOCKED'], ['Sitemap eligibility divergence', 'SITEMAP_DIVERGENCE'],
+  ['Loading-only or empty first response', 'EMPTY_FIRST_RESPONSE'],
+  ['Non-canonical public URL', 'NON_CANONICAL_URL'],
+  ['Missing self-help disclosure', 'MISSING_DISCLOSURE'],
+  ['Invalid JSON-LD', 'INVALID_JSON_LD'],
+  ['Global Product markup remains', 'GLOBAL_PRODUCT_SCHEMA'],
+  ['Withdrawn offer leak', 'WITHDRAWN_OFFER_LEAK'],
+  ['Missing job schema', 'MISSING_JOB_SCHEMA'],
+  ['Missing direct tier link', 'MISSING_TIER_LINK'],
+  ['Price absent from first-response body', 'PRICE_MISSING_IN_BODY'],
+  ['Schema price mismatch', 'SCHEMA_PRICE_MISMATCH'],
+  ['Missing specimen/footer', 'MISSING_SPECIMEN'],
+  ['JS-disabled horizontal overflow', 'HORIZONTAL_OVERFLOW'],
+  ['Stylesheet failed to load', 'STYLESHEET_FAILURE'],
   ['Frozen text parity failure', 'FROZEN_BODY_MISMATCH'], ['Frozen address mismatch', 'FROZEN_ADDRESS_MISMATCH'],
   ['Frozen address not visible', 'FROZEN_ADDRESS_HIDDEN'], ['Wrong selected tier/amount', 'QUOTE_MISMATCH'],
   ['Site challenge encountered', 'SITE_CHALLENGE'], ['Payment form not ready', 'STRIPE_NOT_READY'],
@@ -57,6 +74,9 @@ export function diagnostic(error, details = {}) {
     httpStatus: Number.isInteger(details.httpStatus) && details.httpStatus >= 100 && details.httpStatus <= 599 ? details.httpStatus : null,
     durationMs: Number.isFinite(details.durationMs) && details.durationMs >= 0 ? Math.round(details.durationMs) : null,
     build: revision(details.build), policyRevision: revision(details.policyRevision) };
+}
+export function assertNoOverflow(dom) {
+  assert(!dom.overflow, 'JS-disabled horizontal overflow');
 }
 export function validateFrozenText(body, review, addresses, addressTexts) {
   assert(norm(body) === norm(review), 'Frozen text parity failure');
@@ -126,7 +146,12 @@ export function validateLock(data) {
   for (const name of ['frozenSenderAddress', 'frozenRecipientAddress']) assert(data[name] && ['name', 'addressLine1', 'city', 'state', 'zip'].every(k => typeof data[name][k] === 'string' && data[name][k].trim()), 'Missing frozen structured address');
   assert(Number.isInteger(data.amountCents) && data.amountCents > 0 && data.tier in TIERS, 'Invalid frozen quote');
 }
-async function inspectDOM(page) {
+export async function waitForPageStyles(page) {
+  await page.waitForLoadState('load', { timeout: 5000 });
+  const stylesReady = await page.evaluate(() => [...document.querySelectorAll('link[rel~="stylesheet"]:not([disabled])')].every(link => !!link.sheet));
+  assert(stylesReady, 'Stylesheet failed to load');
+}
+export async function inspectDOM(page) {
   return page.evaluate(() => {
     const visible = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
     const controls = [...document.querySelectorAll('input:not([type=hidden]),select,textarea,button,[role=button]')];
@@ -182,7 +207,7 @@ async function htmlChecks(browser, opts, report) {
   }
   const paths = ['/', '/letters', '/companies', ...JOBS.map(([p]) => `/send/${p}`), ...[JOBS[0], JOBS[3], JOBS[7]].map(([, s]) => `/notices/${s}`)];
   for (const path of paths) {
-    const page = await context.newPage(); const start = performance.now(); let step = 'navigation', httpStatus = null;
+    const page = await context.newPage(); const start = performance.now(); let step = 'navigation', httpStatus = null, width = null;
     try {
       const response = await page.goto(opts.base + path, { waitUntil: 'domcontentloaded', timeout: 10000 });
       httpStatus = response?.status() ?? null; step = 'html-validation';
@@ -214,10 +239,11 @@ async function htmlChecks(browser, opts, report) {
         }
       }
       const elapsedMs = performance.now() - start; assert(elapsedMs < 10000, 'HTML transition reached 10 seconds');
-      await page.waitForLoadState('load', { timeout: 5000 });
-      for (const width of [320, 390, 1280]) { await page.setViewportSize({ width, height: 900 }); assert(!(await inspectDOM(page)).overflow, 'JS-disabled horizontal overflow'); }
+      await waitForPageStyles(page);
+      for (const viewportWidth of [320, 390, 1280]) { width = viewportWidth; await page.setViewportSize({ width, height: 900 }); assertNoOverflow(await inspectDOM(page)); }
+      width = null;
       report.checks.push({ check: 'html', path, outcome: 'pass', elapsedMs, ...diagnostic(null, { route: path, step, httpStatus, durationMs: elapsedMs, build: report.build, policyRevision: report.policyRevision }) });
-    } catch (error) { report.checks.push({ check: 'html', outcome: 'fail', ...diagnostic(error, { route: path, step, httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }
+    } catch (error) { report.checks.push({ check: 'html', outcome: 'fail', ...diagnostic(error, { route: path, step, width, httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }
     finally { await page.close(); }
   }
   // Synthetic private query variants; never output their URLs or bodies.

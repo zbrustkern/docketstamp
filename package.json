@@ -12,7 +12,7 @@
     "test:payment-mode": "node --import tsx tests/payment-mode-safety.test.ts",
     "test:meta": "node --import tsx tests/meta-conversions-api.test.ts",
     "test:telemetry": "node --import tsx tests/visitor-telemetry.test.ts",
-    "test:docket": "node --import tsx --test --test-concurrency=1 tests/docket-engine.test.ts tests/docket-input-validation.test.ts tests/docket-lock-input-validation.test.ts tests/deposit-deadline-conditions.test.ts",
+    "test:docket": "node --import tsx --test --test-concurrency=1 tests/docket-engine.test.ts tests/docket-input-validation.test.ts tests/docket-lock-input-validation.test.ts tests/deposit-deadline-conditions.test.ts tests/s1-trust-and-state.test.ts",
     "test:address-intake": "node --import tsx --test tests/address-intake.test.ts tests/postal-code-lookup.test.ts",
     "test:stripe-bootstrap": "node --import tsx --test tests/bootstrap-stripe.test.ts",
     "test:admin-auth": "node --import tsx tests/admin-account-binding.test.ts",
@@ -28,7 +28,7 @@
     "audit:credentials": "node scripts/check-credential-hygiene.mjs",
     "test:robustness": "NODE_ENV=test USE_MOCK_FIRESTORE=true MOCK_FIRESTORE_MEMORY_ONLY=true ALLOW_LOCAL_MOCK_PAYMENTS=true LOB_ENV=staging_mock_cass node --require ./tests/admin-console/offline-preload.cjs --import tsx --test --test-concurrency=1 tests/checkout-attempt-integrity.test.ts tests/robustness-server-review.test.ts tests/fulfillment-convergence.test.ts tests/accepted-dispatch-recovery.test.ts tests/address-verification-evidence.test.ts tests/verify-address-evidence-route.test.ts tests/checkout-recovery.test.ts tests/draft-recovery-scope.test.ts tests/workflow-history.test.ts tests/physical-layout-parity.test.ts tests/physical-fit-preflight.test.ts tests/property-address-parity.test.ts tests/marketing-privacy-boundary.test.ts tests/admin-console/reporting.test.ts tests/admin-console/vertical-measurement-report.test.ts",
     "test:ig": "NODE_ENV=test USE_MOCK_FIRESTORE=true MOCK_FIRESTORE_MEMORY_ONLY=true ALLOW_LOCAL_MOCK_PAYMENTS=true LOB_ENV=staging_mock_cass node --require ./tests/admin-console/offline-preload.cjs --import tsx --test --test-concurrency=1 tests/ig-*.test.ts tests/social-stats.test.ts tests/telemetry-ingestion.test.ts",
-    "test:attribution": "NODE_ENV=test USE_MOCK_FIRESTORE=true MOCK_FIRESTORE_MEMORY_ONLY=true ALLOW_LOCAL_MOCK_PAYMENTS=true LOB_ENV=staging_mock_cass node --require ./tests/admin-console/offline-preload.cjs --import tsx --test --test-concurrency=1 tests/acquisition-v2.test.ts tests/acquisition-reporting.test.ts tests/acquisition-cost-evidence.test.ts tests/s6-funnel-and-reporting.test.ts",
+    "test:attribution": "NODE_ENV=test USE_MOCK_FIRESTORE=true MOCK_FIRESTORE_MEMORY_ONLY=true ALLOW_LOCAL_MOCK_PAYMENTS=true LOB_ENV=staging_mock_cass node --require ./tests/admin-console/offline-preload.cjs --import tsx --test --test-concurrency=1 tests/acquisition-v2.test.ts tests/entry-measurement*.test.ts tests/acquisition-reporting.test.ts tests/acquisition-cost-evidence.test.ts tests/s6-funnel-and-reporting.test.ts",
     "test:experiment": "NODE_ENV=test USE_MOCK_FIRESTORE=true MOCK_FIRESTORE_MEMORY_ONLY=true ALLOW_LOCAL_MOCK_PAYMENTS=true LOB_ENV=staging_mock_cass node --require ./tests/admin-console/offline-preload.cjs --import tsx --test --test-concurrency=1 tests/admin-console/dashboard-navigation.test.ts tests/admin-console/google-conversions.test.ts tests/google-diagnostics.test.ts tests/google-delivery.test.ts tests/google-web-purchase.test.ts tests/payment-coverage.test.ts"
   },
   "dependencies": {

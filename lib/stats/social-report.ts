@@ -1,7 +1,7 @@
 import { igReport } from './ig-report';
 import { resolvedIgContent, type IgProjection } from '../social/ig-projection';
 import { igEnabled } from '../social/ig-enabled';
-import { orderMailTier } from '../admin-console/finance/mail-tier';
+import { reconcilePaidOrder } from './paid-order';
 import { isPublicPlacement, publicLabel, SocialSchema, template, templateFor } from './social-touch';
 
 export const timezone = 'America/Chicago';
@@ -142,39 +142,22 @@ export function socialReport(range: Range, evidence: Evidence, reader: Reader, e
     if (!captures.some(f => inWindow(f.effectiveAt)) || invalid.has(id)) continue;
     counted.add(id);
     const order = evidence.orders.get(id);
-    if (!order || order.environment && order.environment !== environment || captures.length !== 1) {
-      problems.ambiguous_capture++;
+    const result = reconcilePaidOrder(facts, order, evidence.overrides.get(id), environment);
+    if (result.status === 'excluded_test' || result.status === 'excluded_free') {
+      row(captures[0].effectiveAt, order!)[result.status]++;
       continue;
     }
+    if (result.status !== 'verified') { problems[result.status]++; continue; }
     const f = captures[0];
-    const kind = evidence.overrides.get(id) ?? f.classification?.primary;
-    if (order.isTest || order.isFounderTest || environment !== 'production' || ['test','mock'].includes(f.providerMode) ||
-        ['automated_test','employee','founder'].includes(kind)) { row(f.effectiveAt,order).excluded_test++; continue; }
-    if (order.isComp || ['comp','free_promo'].includes(kind)) { row(f.effectiveAt,order).excluded_free++; continue; }
-    const tier = orderMailTier(order);
-    if (kind !== 'customer' || f.providerMode !== 'live' || !tier || order.paymentFactId && order.paymentFactId !== f.factId) {
-      problems.unverified_classification++;
-      continue;
-    }
-    let refunds = 0, disputes = 0;
-    for (const adj of facts) {
-      if (adj.kind === 'refund') refunds += adj.amountMinor;
-      if (adj.kind === 'dispute_debit') disputes += adj.amountMinor;
-      if (adj.kind === 'dispute_reversal') disputes -= adj.amountMinor;
-    }
-    if (facts.some(a => a.providerMode !== f.providerMode || a.providerAccountId !== f.providerAccountId) ||
-        disputes < 0 || refunds + disputes > f.amountMinor) {
-      problems.adjustment_mismatch++;
-      continue;
-    }
-    const targets = [row(f.effectiveAt,order)];
-    const first = order.acquisitionV2?.firstObserved;
+    const { tier, refunds, disputes } = result;
+    const targets = [row(f.effectiveAt,order!)];
+    const first = order!.acquisitionV2?.firstObserved;
     const age = Date.parse(f.effectiveAt) - Date.parse(first?.observedAt);
     const firstTag = SocialSchema.safeParse(first?.social);
     // Independent diagnostic only. Never add these figures to the current-session rows.
     if (firstTag.success && firstTag.data.state === 'tagged' && firstTag.data.source !== 'unknown' &&
         firstTag.data.medium !== 'unknown' && age >= 0 && age < 30 * DAY) {
-      targets.push(row(f.effectiveAt,{ noticeType: order.noticeType, acquisitionV2: { currentSession: first } }, firstRows));
+      targets.push(row(f.effectiveAt,{ noticeType: order!.noticeType, acquisitionV2: { currentSession: first } }, firstRows));
     }
     for (const item of targets) {
       if (refunds) item.refunds++;

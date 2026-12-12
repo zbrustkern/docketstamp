@@ -177,6 +177,16 @@
       "updated_at": "2026-12-08T19:31:00-06:00"
     },
     {
+      "id": "SPRINT-0020",
+      "title": "First-party search discovery and paid mailing measurement",
+      "path": "docs/sprints/SPRINT-0020.md",
+      "status": "active",
+      "chapter_id": "CHAPTER-0001",
+      "run_id": "2026-12-12-first-party-measurement",
+      "approval_status": "local_implementation",
+      "updated_at": "2026-12-12T09:46:19-06:00"
+    },
+    {
       "id": "SPRINT-0021",
       "title": "Geographic availability and nationwide credit dispute hold",
       "path": "docs/sprints/SPRINT-0021.md",
