@@ -48,8 +48,8 @@ import {
 import { trackFunnelEvent } from '@/lib/telemetry';
 import { EntrySource } from '@/lib/types';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
-import { evaluateTemplateAvailability, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
-import { LetterAvailabilityCheck } from './LetterAvailabilityCheck';
+import { evaluateTemplateAvailability, isPublicTemplateEligible, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
+import { InlineLocationStep, LetterAvailabilityCheck } from './LetterAvailabilityCheck';
 import { drainIgObservations, emitBusinessEvent } from '@/lib/admin-console/measurement/client';
 import { useAuth } from '@/context/AuthContext';
 import { resolveHistoryNavigation, writeWorkflowHistory, workflowStepFromHistoryState, type WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
@@ -457,7 +457,7 @@ const DocumentWorkspaceInner: React.FC<{
 
   // Session-scoped draft persistence (tab-scoped, no permanent sensitive data in localStorage)
   useEffect(() => {
-    if (!hydration.stageReady || applyingLink || stageIssue) return;
+    if (!editorReady) return;
     saveNoticeDraft(notice.slug, {
       savedLink,
       userValues,
@@ -468,7 +468,7 @@ const DocumentWorkspaceInner: React.FC<{
       draftId: draftIdentity.draftId,
       draftRevision,
     }, accountContext);
-  }, [notice.slug, userValues, selectedTier, docketId, hydration.explicitRecipientId, draftIdentity.draftId, draftRevision, accountContext, hydration.stageReady, stageIssue, applyingLink, savedLink]);
+  }, [notice.slug, userValues, selectedTier, docketId, hydration.explicitRecipientId, draftIdentity.draftId, draftRevision, accountContext, editorReady, savedLink]);
 
   // Move once when a complete entry or prefilling action becomes ready.
   useEffect(() => {
@@ -483,6 +483,11 @@ const DocumentWorkspaceInner: React.FC<{
 
   // Real-time pure deterministic interpolation
   const interpolatedDoc = useMemo(() => {
+    // The public canvas never interpolates a partial, restored or blocked draft.
+    if (!editorReady) return interpolateNotice({
+      notice, userValues: {}, docketId: 'DRAFT', serviceLevel: selectedTier,
+      cassStatus: addressVerificationStatusLabel([]),
+    });
     const currentProviderModes = (['sender', 'recipient'] as const).map((role) => {
       const evidence = addressEvidence[role];
       return isAddressEvidenceCurrent({ evidence, draftId: draftIdentity.draftId, draftRevision })
@@ -496,11 +501,11 @@ const DocumentWorkspaceInner: React.FC<{
       serviceLevel: selectedTier,
       cassStatus: addressVerificationStatusLabel(currentProviderModes),
     });
-  }, [notice, userValues, docketId, selectedTier, addressEvidence, draftIdentity.draftId, draftRevision]);
+  }, [editorReady, notice, userValues, docketId, selectedTier, addressEvidence, draftIdentity.draftId, draftRevision]);
   const physicalFit = useMemo(() => assessPhysicalFit(interpolatedDoc), [interpolatedDoc]);
   historyReadinessRef.current = {
-    checkoutReady: validation.isValid && physicalFit.fits && isSignatureAdopted && isAddressEvidenceCurrent({ evidence: addressEvidence.sender, draftId: draftIdentity.draftId, draftRevision: draftRevisionRef.current }) && isAddressEvidenceCurrent({ evidence: addressEvidence.recipient, draftId: draftIdentity.draftId, draftRevision: draftRevisionRef.current }),
-    paymentReady: historyReadinessRef.current.paymentReady,
+    checkoutReady: editorReady && validation.isValid && physicalFit.fits && isSignatureAdopted && isAddressEvidenceCurrent({ evidence: addressEvidence.sender, draftId: draftIdentity.draftId, draftRevision: draftRevisionRef.current }) && isAddressEvidenceCurrent({ evidence: addressEvidence.recipient, draftId: draftIdentity.draftId, draftRevision: draftRevisionRef.current }),
+    paymentReady: editorReady && historyReadinessRef.current.paymentReady,
   };
 
   const recordFirstEdit = (changes: Record<string, string>) => {
@@ -614,7 +619,16 @@ const DocumentWorkspaceInner: React.FC<{
     onReceiptEmailChange: setReceiptEmail,
   });
 
+  const focusLocation = () => {
+    setMobileView('drawer');
+    requestAnimationFrame(() => {
+      const fields = Array.from(drawerRef.current?.querySelectorAll<HTMLSelectElement>('[data-location-check] select') ?? []);
+      (fields.find(field => !field.value) ?? fields[0])?.focus();
+    });
+  };
+
   const handleNextRequiredField = () => {
+    if (!editorReady) return focusLocation();
     if (!validation.isValid) {
       if (validation.firstInvalidFieldKey) {
         setActiveFieldKey(validation.firstInvalidFieldKey);
@@ -704,6 +718,7 @@ const DocumentWorkspaceInner: React.FC<{
   }, [validation.isValid, isSignatureAdopted, notice.slug, selectedTier, entrySource]);
 
   const handleTokenClick = (fieldKey: string) => {
+    if (!editorReady) return focusLocation();
     let targetKey = fieldKey;
     if (fieldKey === 'senderFullAddress') {
       targetKey = 'senderAddressLine1';
@@ -758,7 +773,13 @@ const DocumentWorkspaceInner: React.FC<{
     setActiveFieldKey(null);
   };
 
-  if (!editorReady) {
+  const locationStep = !editorReady && availability && isPublicTemplateEligible(availability) &&
+    !availabilityState.loading && !availabilityState.error && hydration.stageReady && !applyingLink && !stageIssue &&
+    availabilityDecision && ['LOCATION_REQUIRED', 'LOCATION_UNAVAILABLE', 'INVALID_LOCATION'].includes(availabilityDecision.code)
+    ? <InlineLocationStep availability={availability} decision={availabilityDecision}
+        values={userValues} onChange={handleFieldValueChange} />
+    : null;
+  if (!editorReady && !locationStep) {
     return <LetterAvailabilityCheck
       notice={notice} availability={availability} decision={availabilityDecision}
       values={userValues} onChange={handleFieldValueChange}
@@ -772,36 +793,36 @@ const DocumentWorkspaceInner: React.FC<{
   }
 
   return (
-    <div className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
+    <div data-testid="letter-workspace" className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
       {/* Sticky Execution Bar */}
       <StickyExecutionBar
-        completedFieldsCount={validation.completedCount}
+        completedFieldsCount={editorReady ? validation.completedCount : 0}
         totalFieldsCount={validation.totalCount}
-        isSignatureAdopted={isSignatureAdopted}
-        isValid={validation.isValid}
+        isSignatureAdopted={editorReady && isSignatureAdopted}
+        isValid={editorReady && validation.isValid}
         onNextRequiredField={handleNextRequiredField}
         onProceedToCheckout={() => { transitionWorkflowStep('delivery'); setIsCheckoutOpen(true); }}
         mobileView={mobileView}
         onToggleMobileView={() =>
           setMobileView((prev) => (prev === 'document' ? 'drawer' : 'document'))
         }
-        docketId={docketId}
+        docketId={editorReady ? docketId : 'DRAFT'}
       />
 
-      <SaveDraftLink notice={notice} values={userValues} tier={selectedTier} />
+      {editorReady && <SaveDraftLink notice={notice} values={userValues} tier={selectedTier} />}
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
         {/* Left/Center Canvas: Elevated 8.5x11 Live Paper Sheet */}
         <main
-          ref={documentPreviewRef}
+          data-testid="letter-canvas" ref={documentPreviewRef}
           className={`flex-1 overflow-y-auto p-4 sm:p-6 lg:p-10 flex justify-center items-start bg-[#0F172A] ${
             mobileView === 'drawer' ? 'hidden md:flex' : 'flex'
           }`}
         >
           <div className="w-full max-w-[850px] transition-all duration-200">
             {/* Pre-Staged Agent Banner */}
-            {hydration.isStaged && (
+            {editorReady && hydration.isStaged && (
               <div className="mb-4">
                 <AgentStagedBanner
                   isStaged={hydration.isStaged}
@@ -823,7 +844,7 @@ const DocumentWorkspaceInner: React.FC<{
             <div className="mb-4 flex items-center justify-between text-xs font-mono text-slate-400 bg-slate-900/80 px-4 py-2.5 rounded border border-slate-800">
               <span className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
-                Click any amber tag on paper to focus corresponding input
+                {editorReady ? 'Select an amber field to edit it.' : 'Letter preview · Choose your location to fill in the letter.'}
               </span>
               <span className="hidden lg:inline text-slate-500">
                 8.5 × 11 notice preview
@@ -835,9 +856,9 @@ const DocumentWorkspaceInner: React.FC<{
               doc={interpolatedDoc}
               onTokenClick={handleTokenClick}
               activeFieldKey={activeFieldKey}
-              isSignatureAdopted={isSignatureAdopted}
+              isSignatureAdopted={editorReady && isSignatureAdopted}
               selectedTier={selectedTier}
-              verificationStatus={verificationStatus}
+              verificationStatus={editorReady ? verificationStatus : 'unverified'}
             />
           </div>
         </main>
@@ -849,13 +870,14 @@ const DocumentWorkspaceInner: React.FC<{
           }`}
         >
           <GuidedFieldDrawer
+            locationStep={locationStep}
             onRecommendTier={recommendTier}
             notice={notice}
-            userValues={userValues}
+            userValues={editorReady ? userValues : {}}
             onChange={handleFieldValueChange}
             activeFieldKey={activeFieldKey}
             onFieldFocus={(key) => setActiveFieldKey(key)}
-            isSignatureAdopted={isSignatureAdopted}
+            isSignatureAdopted={editorReady && isSignatureAdopted}
             isAffirmed={isAffirmed}
             onAffirmationChange={handleAffirmationChange}
             signatureInvalidatedByEdit={signatureInvalidatedByEdit}
@@ -878,7 +900,7 @@ const DocumentWorkspaceInner: React.FC<{
       </div>
 
       {/* Checkout Modal */}
-      <CheckoutModal
+      {editorReady && <CheckoutModal
         isOpen={isCheckoutOpen}
         receiptEmail={receiptEmail}
         onReceiptEmailChange={setReceiptEmail}
@@ -893,7 +915,7 @@ const DocumentWorkspaceInner: React.FC<{
         selectedTier={selectedTier}
         onSelectTier={handleTierChange}
         userValues={userValues}
-        isSignatureAdopted={isSignatureAdopted}
+        isSignatureAdopted={editorReady && isSignatureAdopted}
         isAffirmed={isAffirmed}
         entrySource={entrySource}
         draftRevision={draftRevision}
@@ -912,7 +934,7 @@ const DocumentWorkspaceInner: React.FC<{
           setActiveFieldKey(fieldKey);
           setMobileView('drawer');
         }}
-      />
+      />}
     </div>
   );
 };

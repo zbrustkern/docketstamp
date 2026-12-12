@@ -1,0 +1,348 @@
+{
+  "evidenceKind": "synthetic_fixture",
+  "schemaVersion": 1,
+  "timezone": "America/Chicago",
+  "environment": "production",
+  "since": "2026-12-08",
+  "until": "2026-12-08",
+  "asOf": "2026-12-17T06:00:00.000Z",
+  "attributionModel": "observed_entry_frozen_current_session",
+  "conversionWindow": "seven_elapsed_days_from_entry_exclusive_end",
+  "observation": {
+    "completeEntryDays": true,
+    "matureThrough": "2026-12-10T06:00:00.000Z",
+    "allSelectedCohortsMature": true,
+    "latestFollowUpAt": "2026-12-16T06:00:00.000Z",
+    "selectedEntryDays": 1,
+    "complete28DayRead": false,
+    "status": "interim"
+  },
+  "requiredInputBounds": {
+    "eventsFrom": "2026-12-08T06:00:00.000Z",
+    "eventsThrough": "2026-12-16T06:00:00.000Z",
+    "capturesFrom": "2026-12-08T06:00:00.000Z",
+    "capturesBefore": "2026-12-16T06:00:00.000Z",
+    "adjustmentsThrough": "2026-12-17T06:00:00.000Z"
+  },
+  "coverage": {
+    "events": {
+      "status": "complete",
+      "from": "2026-12-08T06:00:00.000Z",
+      "through": "2026-12-17T06:00:00.000Z"
+    },
+    "payments": {
+      "status": "complete",
+      "from": "2026-12-08T06:00:00.000Z",
+      "through": "2026-12-17T06:00:00.000Z"
+    },
+    "measurementSince": "2026-12-08T06:00:00.000Z",
+    "entriesComplete": true,
+    "progressionComplete": true,
+    "paymentsComplete": true,
+    "aiReferral": "unavailable",
+    "restrictedMeasurementSessions": null,
+    "issues": {
+      "conflictingEvents": 0,
+      "conflictingOrders": 0,
+      "conflictingFacts": 0,
+      "conflictingOverrides": 0,
+      "missingEntryEvidence": 0,
+      "entrySessionMismatch": 0,
+      "entryOutsidePages": 0,
+      "ambiguousEntries": 0,
+      "progressionWithoutEntry": 0,
+      "unknownNotice": 0,
+      "unknownChannel": 0,
+      "unclassifiedReferrer": 0,
+      "paymentWithoutEntry": 0,
+      "frozenAttributionMismatch": 0,
+      "differentJobOrders": 0,
+      "outsideConversionWindow": 0,
+      "invalidMoney": 0,
+      "ambiguous_capture": 0,
+      "unverified_classification": 0,
+      "adjustment_mismatch": 0,
+      "excluded_test": 0,
+      "excluded_free": 0,
+      "unverifiedFacts": 0
+    },
+    "notes": [
+      "Counts are observed lower bounds when coverage is incomplete; zero does not prove absence.",
+      "AI-source detail is unavailable in this contract; generic referrals may include AI. Search organic does not prove AI provenance.",
+      "Restricted measurement is not recorded on ordinary entry events; denied/GPC session counts are unavailable. No missing entries are reconstructed.",
+      "Paid orders follow existing social-report refund rules: fully refunded captures do not count; disputes reduce net revenue separately.",
+      "Net revenue is capture less refunds and net disputes in USD minor units, not contribution or profit. Costs, spend and postal acceptance are not reported."
+    ]
+  },
+  "totals": {
+    "entries": 2,
+    "editedSessions": 1,
+    "checkoutSessions": 1,
+    "switchedEditedSessions": 0,
+    "switchedCheckoutSessions": 0,
+    "paidSessions": 1,
+    "orders": 1,
+    "capturedOrders": 1,
+    "refundedOrders": 0,
+    "refundMinor": 0,
+    "netRevenueMinor": 1995,
+    "matureEntries": 2,
+    "maturePaidSessions": 1,
+    "editRate": {
+      "numerator": 1,
+      "denominator": 2,
+      "value": 0.5,
+      "status": "mature"
+    },
+    "checkoutRate": {
+      "numerator": 1,
+      "denominator": 2,
+      "value": 0.5,
+      "status": "mature"
+    },
+    "paidRate": {
+      "numerator": 1,
+      "denominator": 2,
+      "value": 0.5,
+      "status": "mature"
+    },
+    "maturePaidRate": {
+      "numerator": 1,
+      "denominator": 2,
+      "value": 0.5,
+      "status": "mature"
+    }
+  },
+  "pages": [
+    {
+      "job": "security-deposit-letter",
+      "entries": 1,
+      "editedSessions": 1,
+      "checkoutSessions": 1,
+      "switchedEditedSessions": 0,
+      "switchedCheckoutSessions": 0,
+      "paidSessions": 1,
+      "orders": 1,
+      "capturedOrders": 1,
+      "refundedOrders": 0,
+      "refundMinor": 0,
+      "netRevenueMinor": 1995,
+      "matureEntries": 1,
+      "maturePaidSessions": 1,
+      "editRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "checkoutRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "paidRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "maturePaidRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      }
+    },
+    {
+      "job": "arbitration-opt-out-letter",
+      "entries": 1,
+      "editedSessions": 0,
+      "checkoutSessions": 0,
+      "switchedEditedSessions": 0,
+      "switchedCheckoutSessions": 0,
+      "paidSessions": 0,
+      "orders": 0,
+      "capturedOrders": 0,
+      "refundedOrders": 0,
+      "refundMinor": 0,
+      "netRevenueMinor": 0,
+      "matureEntries": 1,
+      "maturePaidSessions": 0,
+      "editRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "checkoutRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "paidRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "maturePaidRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "day": "2026-12-08",
+      "job": "arbitration-opt-out-letter",
+      "channel": "bing_organic",
+      "entries": 1,
+      "editedSessions": 0,
+      "checkoutSessions": 0,
+      "switchedEditedSessions": 0,
+      "switchedCheckoutSessions": 0,
+      "paidSessions": 0,
+      "orders": 0,
+      "capturedOrders": 0,
+      "refundedOrders": 0,
+      "refundMinor": 0,
+      "netRevenueMinor": 0,
+      "matureEntries": 1,
+      "maturePaidSessions": 0,
+      "editRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "checkoutRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "paidRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      },
+      "maturePaidRate": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0,
+        "status": "mature"
+      }
+    },
+    {
+      "day": "2026-12-08",
+      "job": "security-deposit-letter",
+      "channel": "google_organic",
+      "entries": 1,
+      "editedSessions": 1,
+      "checkoutSessions": 1,
+      "switchedEditedSessions": 0,
+      "switchedCheckoutSessions": 0,
+      "paidSessions": 1,
+      "orders": 1,
+      "capturedOrders": 1,
+      "refundedOrders": 0,
+      "refundMinor": 0,
+      "netRevenueMinor": 1995,
+      "matureEntries": 1,
+      "maturePaidSessions": 1,
+      "editRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "checkoutRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "paidRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      },
+      "maturePaidRate": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1,
+        "status": "mature"
+      }
+    }
+  ],
+  "externalEvidence": {
+    "indexing": [
+      {
+        "engine": "google",
+        "job": "security-deposit-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "engine": "google",
+        "job": "arbitration-opt-out-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "engine": "bing",
+        "job": "security-deposit-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "engine": "bing",
+        "job": "arbitration-opt-out-letter",
+        "status": "not_supplied_offline"
+      }
+    ],
+    "visibility": "not_supplied_offline",
+    "trials": [
+      {
+        "platform": "Muse",
+        "job": "security-deposit-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "platform": "Muse",
+        "job": "arbitration-opt-out-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "platform": "Grok Bot",
+        "job": "security-deposit-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "platform": "Grok Bot",
+        "job": "arbitration-opt-out-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "platform": "Dots",
+        "job": "security-deposit-letter",
+        "status": "not_supplied_offline"
+      },
+      {
+        "platform": "Dots",
+        "job": "arbitration-opt-out-letter",
+        "status": "not_supplied_offline"
+      }
+    ],
+    "publicationDates": null,
+    "indexingDates": null,
+    "providerTimezonesAndLag": null,
+    "baselineStart": null,
+    "forwardStart": null,
+    "followUpOwner": null,
+    "decision": "requires_operator_evidence"
+  }
+}

@@ -109,3 +109,19 @@ export function LetterAvailabilityCheck({ notice, availability, decision, values
     </footer>
   </div>;
 }
+
+export function InlineLocationStep({ availability, decision, values, onChange }: {
+  availability: PublicTemplateAvailability;
+  decision: AvailabilityDecision;
+} & Pick<Props, 'values' | 'onChange'>) {
+  return <section data-location-check aria-label="Your location" className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+    <p className="mb-4 text-sm leading-relaxed text-slate-300">
+      {hasStandardGeography(availability) ? 'Available in 47 states and Washington, D.C., excluding AZ, CA and NC.' : 'Availability varies by location.'}
+    </p>
+    {decision.code === 'LOCATION_UNAVAILABLE' && <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">{decision.message}</p>}
+    <TemplateLocationFields availability={availability} values={values} onChange={onChange} inline />
+    <p className="mt-5 border-t border-slate-700 pt-4 text-xs leading-relaxed text-slate-400">
+      The recipient’s address doesn’t affect availability.
+    </p>
+  </section>;
+}

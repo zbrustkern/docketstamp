@@ -50,6 +50,7 @@ function formatCurrencyOnBlur(value: string): string {
 }
 
 export interface GuidedFieldDrawerProps {
+  locationStep?: React.ReactNode;
   notice: NoticeTemplateDefinition;
   userValues: Record<string, string>;
   onChange: (key: string, value: string) => void;
@@ -83,6 +84,7 @@ export interface GuidedFieldDrawerProps {
 
 export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
   notice,
+  locationStep,
   userValues,
   onChange,
   activeFieldKey,
@@ -131,7 +133,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
   const displayTitle = getChooserLetterBySlug(notice.slug)?.displayTitle || notice.title;
 
   // Determine current progression stage
-  const currentStage = !validation.isValid
+  const currentStage = locationStep || !validation.isValid
     ? 1
     : !isSignatureAdopted
     ? 2
@@ -316,7 +318,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
           <span className="text-[11px] font-mono uppercase tracking-wider text-sky-400 font-bold">
             Letter Preparation
           </span>
-          <button
+          {!locationStep && <button
             type="button"
             onClick={() => {
               setSignatureOverride(null);
@@ -330,7 +332,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
             title="Clear all saved draft details"
           >
             Reset draft
-          </button>
+          </button>}
         </div>
 
         <h2 className="text-base sm:text-lg font-bold text-slate-100 leading-snug">
@@ -417,6 +419,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
         </nav>
       </div>
 
+      {locationStep ?? <>
       {/* Drawer Scrollable Body */}
       <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-4 scroll-pb-32 p-4 sm:p-6 space-y-8 pb-32">
         {showResidence && userValues.consumerResidenceState && (
@@ -857,6 +860,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
           </button>
         </div>
       </div>
+      </>}
     </div>
   );
 };

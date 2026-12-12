@@ -79,6 +79,12 @@ export default function AdminDashboardPage() {
   // Tab Navigation State
   const [activeTab, setActiveTab] = useState<"dashboard" | "orders" | "discounts" | "scenarios" | "incidents" | "templates">("dashboard");
 
+  const templateLeaveGuard = React.useRef<(() => boolean) | null>(null);
+  const chooseTab = (next: typeof activeTab) => {
+    if (next !== activeTab && templateLeaveGuard.current?.() === false) return;
+    setActiveTab(next);
+  };
+
   const [metrics, setMetrics] = useState<AdminMetrics | null>(null);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -189,6 +195,7 @@ export default function AdminDashboardPage() {
   };
 
   const handleLogout = async () => {
+    if (templateLeaveGuard.current?.() === false) return;
     try {
       await fetch("/api/admin/auth", { method: "DELETE" });
     } finally {
@@ -884,7 +891,7 @@ export default function AdminDashboardPage() {
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    setActiveTab("scenarios");
+                    chooseTab("scenarios");
                   }}
                   className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-indigo-50 text-xs font-semibold text-indigo-800 transition text-left cursor-pointer"
                 >
@@ -936,7 +943,7 @@ export default function AdminDashboardPage() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => chooseTab(id)}
                 aria-current={activeTab === id ? "page" : undefined}
                 className={`shrink-0 py-2 sm:py-3.5 px-3.5 sm:px-3 rounded-full sm:rounded-none sm:border-b-2 font-medium text-xs sm:text-sm inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer transition whitespace-nowrap ${
                   activeTab === id
@@ -960,7 +967,7 @@ export default function AdminDashboardPage() {
             <span className="hidden sm:inline-block h-6 border-l border-stone-200 mx-1" aria-hidden="true" />
             <button
               type="button"
-              onClick={() => setActiveTab("scenarios")}
+              onClick={() => chooseTab("scenarios")}
               aria-current={activeTab === "scenarios" ? "page" : undefined}
               className={`shrink-0 py-2 sm:py-3 px-3 rounded-full sm:rounded-none text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${activeTab === "scenarios" ? "bg-indigo-50 text-indigo-900 font-semibold" : "text-stone-500 hover:text-stone-900 hover:bg-stone-50"}`}
             >
@@ -2594,7 +2601,7 @@ export default function AdminDashboardPage() {
         )}
 
         {activeTab === "discounts" && <OutgoingEmailPanel />}
-        {activeTab === "templates" && <TemplateGovernancePanel />}
+        {activeTab === "templates" && <TemplateGovernancePanel leaveGuard={templateLeaveGuard} />}
       </main>
 
       {/* MOBILE PERSISTENT BOTTOM NAVIGATION */}
@@ -2609,7 +2616,7 @@ export default function AdminDashboardPage() {
           <button
             key={id}
             type="button"
-            onClick={() => setActiveTab(id)}
+            onClick={() => chooseTab(id)}
             aria-label={label}
             aria-current={activeTab === id ? "page" : undefined}
             className={`flex flex-col items-center py-1 px-1 transition cursor-pointer ${activeTab === id ? "text-stone-900 font-bold" : "text-stone-400 hover:text-stone-700 font-medium"}`}

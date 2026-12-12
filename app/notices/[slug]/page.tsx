@@ -25,9 +25,9 @@ export default async function NoticePage({params}:NoticePageProps) {
   const initialAvailability=await getPublicAvailabilityForRequest();
   const eligible=getPubliclyEligibleSlugs(initialAvailability).includes(notice.slug);
   const job=getSendJobByNoticeSlug(notice.slug);
-  return <>
-    {/* The hydrated location check includes its own letter context and disclosures. */}
-    <style>{`body:has([data-location-check]) .notice-preparation-facts { display: none; }`}</style>
+  return <div className="flex flex-col">
+    {/* Keep prices, details and disclosures accessible below the editor. */}
+    <style>{`body:has([data-testid="letter-workspace"]) .notice-preparation-facts { order: 1; } body:has([data-location-check]):not(:has([data-testid="letter-workspace"])) .notice-preparation-facts { display: none; }`}</style>
     <section aria-label="Letter preparation facts" className="notice-preparation-facts border-b border-slate-700 bg-slate-950 px-4 py-5 text-slate-200"><div className="mx-auto max-w-7xl">
       <Link href="/letters" className="text-sm text-sky-300">← Letter library</Link>
       {eligible ? <PublicTemplateGate initialAvailability={initialAvailability} noticeSlug={notice.slug}><h1 className="mt-3 font-serif text-2xl">{notice.title}</h1><p className="mt-2 text-sm">{notice.shortDescription} Review the exact letter and total before payment. Guest checkout available.</p>
@@ -36,5 +36,5 @@ export default async function NoticePage({params}:NoticePageProps) {
       <p className="mt-4 max-w-5xl text-xs leading-relaxed text-slate-400">{STATUTORY_COMPLIANCE_DISCLOSURE}</p><p className="mt-2 text-[10px] text-slate-500">{UPL_COMPLIANCE_FOOTER_TEXT('DRAFT')}</p>
     </div></section>
     <DocumentWorkspace slug={notice.slug} initialAvailability={initialAvailability}/>
-  </>;
+  </div>;
 }

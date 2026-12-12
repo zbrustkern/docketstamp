@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LetterAvailabilityCheck } from '../src/components/docket/LetterAvailabilityCheck';
+import { InlineLocationStep, LetterAvailabilityCheck } from '../src/components/docket/LetterAvailabilityCheck';
 import { GuidedFieldDrawer } from '../src/components/docket/GuidedFieldDrawer';
 import { savedDraftIssue, type StageIssue } from '../src/hooks/useAgentHydration';
 import { createWorkspaceTools, type WorkspaceTools } from '../src/hooks/useWebMcpTools';
@@ -128,4 +128,18 @@ test('a legacy link accepts only the requested declaration while waiting for ser
   }
   await fill.execute({ consumerResidenceState: 'dc' });
   assert.deepEqual(edits, [{ consumerResidenceState: 'DC' }]);
+});
+
+test('inline location offers explicit reuse in either direction only where both declarations qualify', () => {
+  const render = (values: Record<string, string>, availability = entry) => renderToStaticMarkup(
+    React.createElement(InlineLocationStep, { availability, values, onChange: noop, decision: evaluateTemplateAvailability(availability, values) }));
+  assert.match(render({ propertyState: 'TX' }), /I also live in Texas/);
+  assert.match(render({ consumerResidenceState: 'DC' }), /My rental is also in Washington, D.C./);
+  assert.doesNotMatch(render({ senderState: 'TX', recipientState: 'TX', senderFullName: 'private detail' }), /also in|also live|private detail|value="TX" selected=""/);
+  assert.doesNotMatch(render({ consumerResidenceState: 'TX' }, { ...entry, propertyRules: [{ mode: 'allowlist', states: ['WA'] }] }), /also in|47 states/);
+  for (const state of ['AZ', 'CA', 'NC']) {
+    const denied = render({ propertyState: state });
+    assert.ok(denied.includes(GEOGRAPHIC_AVAILABILITY_MESSAGE));
+    assert.doesNotMatch(denied, /also live/);
+  }
 });
