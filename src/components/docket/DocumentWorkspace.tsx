@@ -796,6 +796,7 @@ const DocumentWorkspaceInner: React.FC<{
     <div data-testid="letter-workspace" className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
       {/* Sticky Execution Bar */}
       <StickyExecutionBar
+        choosingLocation={!!locationStep}
         completedFieldsCount={editorReady ? validation.completedCount : 0}
         totalFieldsCount={validation.totalCount}
         isSignatureAdopted={editorReady && isSignatureAdopted}

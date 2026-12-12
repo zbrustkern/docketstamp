@@ -20,6 +20,7 @@
 import React from 'react';
 
 export interface StickyExecutionBarProps {
+  choosingLocation?: boolean;
   completedFieldsCount: number;
   totalFieldsCount: number;
   isSignatureAdopted: boolean;
@@ -32,6 +33,7 @@ export interface StickyExecutionBarProps {
 }
 
 export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
+  choosingLocation = false,
   completedFieldsCount,
   totalFieldsCount,
   isSignatureAdopted,
@@ -83,8 +85,8 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
         </div>
 
         {/* Progress & Counter */}
-        <div className="min-w-0 w-full md:w-auto flex flex-wrap items-center gap-3">
-          <div className="flex flex-col items-start md:items-end">
+        <div className={choosingLocation ? "flex items-center" : "min-w-0 w-full md:w-auto flex flex-wrap items-center gap-3"}>
+          {!choosingLocation && <div className="flex flex-col items-start md:items-end">
             <div role="status" aria-live="polite" className="text-xs font-mono text-slate-300">
               <span className="font-bold text-white">{completedFieldsCount}</span> of{' '}
               <span className="text-slate-400">{totalFieldsCount}</span> Details Completed
@@ -101,7 +103,7 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
                 style={{ width: `${percentComplete}%` }}
               />
             </div>
-          </div>
+          </div>}
 
           {/* Mobile View Toggle */}
           <button
@@ -113,7 +115,7 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
           </button>
 
           {/* Next Action Buttons */}
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {!choosingLocation && <div className="flex min-w-0 flex-wrap items-center gap-2">
             {!isDetailsComplete ? (
               <button
                 type="button"
@@ -142,7 +144,7 @@ export const StickyExecutionBar: React.FC<StickyExecutionBarProps> = ({
                 <span>→</span>
               </button>
             )}
-          </div>
+          </div>}
         </div>
       </div>
     </header>

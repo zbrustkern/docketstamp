@@ -130,6 +130,14 @@ async function main() {
     assert.equal(global.expectedRevision, 2);
     assert.equal(global.settings, undefined);
     for (const key of ['residence', 'property']) assert.deepEqual(global.global[key].states, ['AZ','CA','NC']);
+    if (process.env.DS_ADMIN_PREVIEWS) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: '/private/tmp/ds21-admin-global.png', fullPage: true });
+      await button('One letter').click();
+      await page.screenshot({ path: '/private/tmp/ds21-admin-letter.png', fullPage: true });
+      await button('All letters').click();
+      await page.setViewportSize({ width: 320, height: 720 });
+    }
     await toggle('Location rules');
     await page.getByRole('textbox', { name: 'State codes' }).first().fill('XX');
     await page.getByText(/Unknown codes/).waitFor();

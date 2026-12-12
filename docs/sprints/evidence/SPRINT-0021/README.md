@@ -1,16 +1,18 @@
-# Sprint 0021 staging review
+# Sprint 0021 · Production release record
 
-December 12, 2026 · Staging only · [Acceptance and recovery](../../SPRINT-0021.md#acceptance-matrix)
+December 12, 2026 · [Production cutover](#production-cutover--december-12-2026) · [Acceptance and recovery](../../SPRINT-0021.md#acceptance-matrix)
+
+## Original staging rehearsal · Historical results
 
 Staging base `0e4b801` served revision 0 with all nine offers unrestricted. Expected clean-document readback is revision 0 with eight public jobs, excluding only credit disputes. No admin writes. A saved policy needs independent inspection and human activation. Do not infer production coverage from this test.
 
-## Local verification
+## Initial local verification before cleanup
 
 - Next production build with staging settings, TypeScript and whitespace check passed. The build uses the variable Merriweather font after the static-weight download failed.
 - Passed governance (48), agent readiness (82), docket (43), robustness (41), Instagram (44), attribution (36), experiment (19), replacement (141), Firebase (8), address intake (13), Stripe bootstrap (11), admin auth, go-live, security, payment mode, Meta and unit economics. The geography suite enumerates 2,601 pairs per tenant letter, with 2,304 eligible.
 - The aggregate npm test stops at the pre-existing unverified advertising destination in lib/admin-console/advertising/web-purchase.ts:11, also documented in [Sprint 0018](../../SPRINT-0018.md). Ran downstream suites separately. No audit exception added. Zeke owns disposition before promotion.
 
-## Release controls
+## Release controls at rehearsal · Superseded by the cutover below
 
 Zeke owns production approval, the credit-only audited pause, inventory of existing locks, Google and Meta exclusions, counsel review and later geographic activation. All remain pending, with review due before any production promotion or new spend. No hold automatically expires. Record the revision, reason, audit reference and UTC time at each cutoff. Reconfirm unchanged protected settings and effective coverage on readback.
 
@@ -27,3 +29,14 @@ The [original release plan](PRODUCTION-PLAN.md) is historical. Zeke approved pro
 5. **Recovery** for subsequent app changes can use the verified compatible build above with revision 2 intact. Keep the credit hold and both geographic limits. Never restore the older pre-geography build while these rules are active. A policy incident requires the human administrator to pause affected work and investigate.
 
 Social publishing remains with Muse. Campaign settings, legal review and any future reopening are separate. This record describes operational coverage and does not establish legal clearance.
+
+
+## Follow-up releases
+
+- The terminology and reporting cleanup at `79f7c5a` served all traffic on staging build 003 and production build 002. Nine compiled definitions, 38 aliases, 27 rendered samples and review digests matched the original. Simulated address evidence is labeled separately from live checks. The old trust-label failure is resolved.
+- The production-only Google verification tag and reviewed destination exception at `964e4b9` served all traffic on staging build 004 and production build 003. Both credential checks passed. The aggregate test suite now passes. See the [discovery scorecard](../SPRINT-0020/README.md) and [destination review](../SPRINT-0020/ADS.md).
+- The original gate and block images document initial activation. The subsequent inline editor displays a neutral letter until eligibility is complete. It reuses explicit declarations, keeps residence independent from the rental address and offers a one-tap same-state choice. The admin panel separates one letter from all letters and previews edits before saving. Its mocked browser exercise blocks all network access.
+
+## Open operations
+
+Zeke owns these reviews. On December 14 review unresolved pre-cutoff locks, campaign geography and the conversion action status. Verify both ad platforms before resuming spend. Check with counsel about credit disputes and geographic scope on December 14 and before any reopening. All holds remain active until separately authorized. Muse owns the social cleanup and bio switch, subject to the existing publishing checks.

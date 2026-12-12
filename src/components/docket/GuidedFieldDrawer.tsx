@@ -316,7 +316,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
       <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-950/90 relative z-20 backdrop-blur-md">
         <div className="flex items-center justify-between mb-1.5">
           <span className="text-[11px] font-mono uppercase tracking-wider text-sky-400 font-bold">
-            Letter Preparation
+            {locationStep ? 'Step 1 of 3 · Letter details' : 'Letter Preparation'}
           </span>
           {!locationStep && <button
             type="button"
@@ -338,7 +338,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
         <h2 className="text-base sm:text-lg font-bold text-slate-100 leading-snug">
           {displayTitle}
         </h2>
-        {displayTitle !== notice.title && (
+        {!locationStep && displayTitle !== notice.title && (
           <p className="text-xs text-slate-400 mt-0.5 font-mono truncate">
             {notice.title}
           </p>
@@ -348,7 +348,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
         </p>
 
         {/* 3-Stage Progression Indicator */}
-        <nav aria-label="Letter preparation stages" className="mt-3 pt-3 border-t border-slate-800">
+        {!locationStep && <nav aria-label="Letter preparation stages" className="mt-3 pt-3 border-t border-slate-800">
           <ol className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
             <li
               aria-current={currentStage === 1 ? 'step' : undefined}
@@ -416,7 +416,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
               <span>3. Delivery</span>
             </li>
           </ol>
-        </nav>
+        </nav>}
       </div>
 
       {locationStep ?? <>

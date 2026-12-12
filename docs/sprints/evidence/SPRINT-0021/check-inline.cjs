@@ -28,6 +28,8 @@ async function assertAnonymous(page, slug) {
   const { workspace, section, paper } = controls(page);
   await section.waitFor();
   assert((await section.innerText()).includes(coverage));
+  assert.equal(await workspace.getByRole('button', { name: /Next detail/ }).count(), 0);
+  assert.equal(await workspace.getByRole('progressbar').count(), 0);
   assert.equal(await section.locator('select').count(), tenants.includes(slug) ? 2 : 1);
   assert.equal(await workspace.locator('[name=senderFullName]:enabled:not([readonly])').count(), 0);
   assert.equal(await page.getByRole('button', { name: /Save draft/i, disabled: false }).count(), 0);
@@ -154,7 +156,11 @@ async function checkInline({ staging }) {
       await assertAnonymous(fresh, deposit);
       assert.equal(await step.property.inputValue(), key === 'propertyState' ? 'TX' : '');
       assert.equal(await step.residence.inputValue(), key === 'consumerResidenceState' ? 'TX' : '');
-      await step.section.getByRole('button', { name: button }).click();
+      const shortcut = step.section.getByRole('button', { name: button });
+      const box = await shortcut.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
+      if (key === 'propertyState') await fresh.screenshot({ path: prefix + 'shortcut-390.png' });
+      await shortcut.click();
       await assertAdvanced(fresh);
       assert.equal(await step.workspace.getByTestId('rentalProperty-address-fields').locator('select[name=propertyState]').inputValue(), 'TX');
       await fresh.context().close();

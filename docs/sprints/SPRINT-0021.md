@@ -99,13 +99,17 @@ Use [hosted staging checks](../../scripts/agent-readiness/README.md) at 320, 390
 
 ## Definition of done
 
-- [ ] The staging candidate passes the matrix, all six invariants and Codex review. Record the owner and release decision for any unrelated test failure.
-- [ ] The release record separately identifies credit containment, compatible build, geographic activation, production readback and rollback target. Pending operations remain open.
-- [ ] Open orders, campaign verification and counsel review each have a named owner, status and next review date. Unverified access stays visible. No hold expires automatically.
+- [x] The staging candidate passes the matrix, all six invariants and Codex review. Record the owner and release decision for any unrelated test failure.
+- [x] The release record separately identifies credit containment, compatible build, geographic activation, production readback and rollback target. Pending operations remain open.
+- [x] Open orders, campaign verification and counsel review each have a named owner, status and next review date. Unverified access stays visible. No hold expires automatically.
 
-## Follow-up release
+## Follow-up release · Delivered separately
 
 After enforcement is verified, handle terminology independently. Replace the two customer/API “cartridge” errors, move active imports to `ALL_DOCUMENT_TEMPLATES`, update comments and reconcile the Master, Agentic and architecture documents with the current registry, pricing and scoped amendments. Preserve historical documents, exported compatibility names where consumed, machine values, slugs, aliases, audit records, digests and frozen bytes. Require unchanged registry output and regression tests. This cleanup does not delay the compliance release.
+
+## Inline editor amendment
+
+New letters open in the editor. Before required states qualify, show an anonymous preview and the location fields only. A declared rental state is also the editable letter field. Offer an explicit same-state shortcut in either direction when both rules allow it. Never infer residence from IP, postal addresses or property alone. Keep stage conflicts, expiry and service failures separate.
 
 ## Open decisions
 

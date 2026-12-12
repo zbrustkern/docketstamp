@@ -28,7 +28,7 @@ describe("admin dashboard navigation and retirement", () => {
     assert.match(page, /urlTab === "email"\) \{\s*setActiveTab\("discounts"\)/);
     assert.match(page, /activeTab === "dashboard"[\s\S]*?<ExecutiveReportingPanel \/>/);
     assert.match(page, /activeTab === "discounts" && <OutgoingEmailPanel \/>/);
-    assert.match(page, /setActiveTab\("scenarios"\)/);
+    assert.match(page, /chooseTab\("scenarios"\)/);
   });
 
   it("removes retired analytics and the unscoped spend endpoint from the admin UI", () => {

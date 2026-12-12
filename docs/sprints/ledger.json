@@ -190,11 +190,11 @@
       "id": "SPRINT-0021",
       "title": "Geographic availability and nationwide credit dispute hold",
       "path": "docs/sprints/SPRINT-0021.md",
-      "status": "active",
+      "status": "complete",
       "chapter_id": "CHAPTER-0001",
       "run_id": "2026-12-12-availability",
       "approval_status": "production_approved",
-      "updated_at": "2026-12-12T10:06:00-06:00"
+      "updated_at": "2026-12-12T10:38:00-06:00"
     }
   ]
 }

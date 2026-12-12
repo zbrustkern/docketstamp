@@ -1,6 +1,6 @@
 # SPRINT-0020 — First-party search discovery and paid mailing measurement
 
-**Active · December 12, 2026 · Codex only**
+**Measurement shipped · [Initial scorecard](evidence/SPRINT-0020/README.md) · Observation open**
 
 [Chapter 0001 — Reliable commerce and customer continuity](../chapters/CHAPTER-0001-reliable-commerce-and-customer-continuity.md) · [Master specification](../DOCKETSTAMP_MASTER_BUILD_SPEC.md) · [Agentic expansion](../DOCKETSTAMP_AGENTIC_EXPANSION.md)
 
@@ -66,7 +66,7 @@ Deliver one aggregate scorecard with the four indexing rows, page/query visibili
 
 Engineering changes follow normal staging verification and production release authorization. If measurement regresses, revert the optional capture/report change while preserving existing snapshots and checkout. Maintain all six project invariants, including the fitness exclusion, deterministic disclosures, single-page postal geometry, shared interpolation, freeze-before-pay and Lob key separation.
 
-- [ ] Both webmaster properties have dated submission and URL inspection evidence, or a named access dependency with an owner and retry date. A pending crawl is recorded as pending.
-- [ ] The browser fix and validator skips have individual dispositions. All six staging cells show observed outcomes or explicit access blockers. Simulated tests are identifiable.
-- [ ] The fixture reconciles entry, edit and eligible paid counts without duplicates or disclosure of private inputs. Any unavailable historical or provider dimension is labeled.
+- [x] Both webmaster properties have dated submission and URL inspection evidence, or a named access dependency with an owner and retry date. A pending crawl is recorded as pending.
+- [x] The browser fix and validator skips have individual dispositions. All six staging cells show observed outcomes or explicit access blockers. Simulated tests are identifiable.
+- [x] The fixture reconciles entry, edit and eligible paid counts without duplicates or disclosure of private inputs. Any unavailable historical or provider dimension is labeled.
 - [ ] The operator records the baseline, start date, follow-up date and owner. Close the experiment with a dated scorecard and decision after the window matures. Carry unresolved external checks as open.
