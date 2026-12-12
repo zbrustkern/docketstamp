@@ -12,7 +12,7 @@
  * - Computes missing required fields, first unfilled field, and signature-readiness
  */
 
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   NoticeTemplateDefinition,
@@ -24,7 +24,8 @@ import { getNoticeBySlug } from '@/lib/docket/notices';
 import { supportedDraftFields } from '@/lib/docket/renderer/notice-preview';
 import { getVerifiedRecipientById } from '@/lib/docket/data/verified-recipients';
 import { resolveHydratedStageId, sanitizeWorkflowLocation, stagePolicyKey } from '@/lib/docket/workflow-history';
-import { getStateStatute } from '@/lib/docket/data/state-statutes';
+import { GEOGRAPHIC_AVAILABILITY_MESSAGE } from '@/lib/docket/template-policy';
+import type { StoredNoticeDraft } from '@/lib/docket/draft-recovery';
 import { getGuidedFieldsInVisualOrder } from '@/components/docket/address-intake';
 
 export interface UseAgentHydrationOptions {
@@ -33,6 +34,34 @@ export interface UseAgentHydrationOptions {
   currentValues?: Record<string, string>;
   isSignatureAdopted?: boolean;
   userEditedKeys?: Set<string>;
+}
+
+export type StageIssue = {
+  kind: 'location' | 'conflict' | 'blocked' | 'expired' | 'missing' | 'retry';
+  message: string;
+  requiredFields?: string[];
+};
+
+/** Never display arbitrary response bodies, capability URLs or personal fields. */
+export function savedDraftIssue(status: number, data: { code?: string; error?: string; details?: { requiredFields?: unknown } }): StageIssue {
+  if (status === 409) return {
+    kind: 'conflict',
+    message: (data.code === 'PROPERTY_STATE_CONFLICT' ? 'The rental property state' : 'The state of residence') +
+      ' differs from the saved draft. Start a new draft to change it. Your original link and its expiration date stay the same.',
+  };
+  if (status === 410) return { kind: 'expired', message: 'This review link has expired. Start a new draft to continue.' };
+  if (status === 404) return { kind: 'missing', message: 'We couldn’t find this draft. Check that you opened the full link.' };
+  if (status === 403) {
+    if (data.code === 'LOCATION_REQUIRED' || data.code === 'INVALID_LOCATION') {
+      const fields = data.details?.requiredFields;
+      return { kind: 'location', message: 'Confirm the missing location details to open your saved draft.',
+        requiredFields: Array.isArray(fields) ? fields.filter(key => key === 'consumerResidenceState' || key === 'propertyState') : [] };
+    }
+    return { kind: 'blocked', message: data.code === 'LOCATION_UNAVAILABLE'
+      ? (data.error === GEOGRAPHIC_AVAILABILITY_MESSAGE ? GEOGRAPHIC_AVAILABILITY_MESSAGE : 'This letter is unavailable for the location in this saved draft.')
+      : 'This letter is currently unavailable. Your saved draft hasn’t changed.' };
+  }
+  return { kind: 'retry', message: 'We couldn’t check your saved draft. Try again to continue.' };
 }
 
 export interface UseAgentHydrationResult {
@@ -48,6 +77,9 @@ export interface UseAgentHydrationResult {
   shouldJumpToSignature: boolean;
   isLoadingStage: boolean;
   stageError: string | null;
+  stageIssue: StageIssue | null;
+  stageReady: boolean;
+  savedLink?: StoredNoticeDraft['savedLink'];
   retryStageLoad: () => void;
   startFresh: () => void;
 }
@@ -107,18 +139,18 @@ export function useAgentHydration({
 }: UseAgentHydrationOptions): UseAgentHydrationResult {
   const nextSearchParams = useSearchParams();
 
-  const [isLoadingStage, setIsLoadingStage] = useState(false);
-  const [stageError, setStageError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; issue: StageIssue } | null>(null);
   const [isStageDismissed, setIsStageDismissed] = useState(false);
   const [fetchCount, setFetchCount] = useState(0);
   const [serverStageData, setServerStageData] = useState<{
-    stageId: string;
+    requestKey: string;
+    approvedKey: string;
+    savedLink: StoredNoticeDraft['savedLink'];
     fieldValues: Record<string, string>;
     tier: MailTierId | null;
   } | null>(null);
   const [retainedStageId, setRetainedStageId] = useState<string | null>(null);
 
-  const fetchedStageIdRef = useRef<string | null>(null);
 
   // Helper to safely get all query entries from searchParams or window fallback
   const queryMap = useMemo<Map<string, string>>(() => {
@@ -153,15 +185,14 @@ export function useAgentHydration({
   }, [isStageDismissed, queryMap, retainedStageId]);
 
   const retryStageLoad = useCallback(() => {
-    fetchedStageIdRef.current = null;
-    setStageError(null);
+    setFailure(null);
     setFetchCount((c) => c + 1);
   }, []);
 
   const startFresh = useCallback(() => {
     setIsStageDismissed(true);
     setRetainedStageId(null);
-    setStageError(null);
+    setFailure(null);
     setServerStageData(null);
     sanitizeWorkflowLocation();
   }, []);
@@ -175,6 +206,7 @@ export function useAgentHydration({
     let hasDirectParams = false;
 
     // 1. Recipient ID lookup (?recipientId=leg_wth)
+    if (isStageDismissed) return { values, tier, hasDirectParams, explicitKeys, explicitRecipientId };
     const recipientId = queryMap.get('recipientId') || queryMap.get('recipient');
     if (recipientId) {
       hasDirectParams = true;
@@ -235,57 +267,49 @@ export function useAgentHydration({
       }
     });
 
-    // Auto-resolve state statute if propertyState was passed
-    if (values.propertyState && notice.usesStateStatuteLookup) {
-      const statute = getStateStatute(values.propertyState);
-      if (statute) {
-        if (!values.statuteCitation) values.statuteCitation = statute.statuteCitation;
-        if (!values.statuteDeadline) values.statuteDeadline = statute.returnDeadlineLabel;
-      }
+    for (const key of ['consumerResidenceState', 'propertyState']) {
+      if (values[key]) values[key] = values[key].trim().toUpperCase();
     }
-
     return { values, tier, hasDirectParams, explicitKeys, explicitRecipientId };
-  }, [queryMap, notice]);
+  }, [queryMap, notice, isStageDismissed]);
 
-  // Fetch server-staged draft when activeStageId is present
+  // Match both the initiating and approved keys. Installing the returned declarations
+  // must not trigger a second request. Any other edit closes access synchronously.
+  const fetchKey = activeStageId ? stagePolicyKey(activeStageId, notice.slug, currentValues) : null;
+  const matchingStage = serverStageData && (serverStageData.requestKey === fetchKey || serverStageData.approvedKey === fetchKey)
+    ? serverStageData : null;
+  const stageIssue = failure?.key === fetchKey ? failure.issue : null;
+  const stageError = stageIssue?.message ?? null;
+  const stageReady = !activeStageId || matchingStage?.approvedKey === fetchKey;
+  const isLoadingStage = !stageReady && !stageIssue;
+
   useEffect(() => {
-    if (!activeStageId) {
-      fetchedStageIdRef.current = null;
-      setServerStageData(null);
-      setIsLoadingStage(false);
-      setStageError(null);
-      return;
-    }
-
-    // Avoid duplicate fetching if already fetched and no error
-    const fetchKey = stagePolicyKey(activeStageId, notice.slug, currentValues);
-    if (fetchedStageIdRef.current === fetchKey && !stageError) {
-      return;
-    }
-
-    let isMounted = true;
-    fetchedStageIdRef.current = null;
+    if (!activeStageId || !fetchKey || matchingStage) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setRetainedStageId(activeStageId);
-    setIsLoadingStage(true);
-    setStageError(null);
+    setFailure(null);
+    setServerStageData(null);
 
-    async function fetchStagedDraft() {
+    async function fetchStagedDraft(stageId: string, requestKey: string) {
       try {
         const nexus = new URLSearchParams();
         for (const key of ['consumerResidenceState', 'propertyState']) {
           if (currentValues[key]) nexus.set(key, currentValues[key]);
         }
-        const res = await fetch(`/api/docket/stage/${encodeURIComponent(activeStageId!)}${nexus.size ? `?${nexus}` : ''}`, { cache: 'no-store' });
-        if (!res.ok) {
-          throw new Error(`Draft staging returned status ${res.status}`);
-        }
+        const res = await fetch(`/api/docket/stage/${encodeURIComponent(stageId)}${nexus.size ? `?${nexus}` : ''}`, { cache: 'no-store', signal });
         const data = await res.json();
-        if (!isMounted) return;
+        if (signal.aborted) return;
+        if (!res.ok) {
+          setFailure({ key: requestKey, issue: savedDraftIssue(res.status, data || {}) });
+          return;
+        }
 
         // Support both direct structure and wrapped draft/payload structures
         const payload = data.draft || data.payload || data.data || data;
-        if (getNoticeBySlug(payload.noticeSlug)?.slug !== notice.slug) {
-          throw new Error('This saved draft belongs to a different letter. Open the original review link.');
+        if (payload.stageId !== stageId || getNoticeBySlug(payload.noticeSlug)?.slug !== notice.slug) {
+          setFailure({ key: requestKey, issue: { kind: 'missing', message: 'This draft does not match the letter. Open the original review link.' } });
+          return;
         }
         const fieldValues: Record<string, string> = {
           ...(payload.fieldValues || {}),
@@ -333,66 +357,44 @@ export function useAgentHydration({
           stageTier = rawTier;
         }
 
-        // Auto-resolve statute if propertyState was set
-        if (fieldValues.propertyState && notice.usesStateStatuteLookup) {
-          const statute = getStateStatute(fieldValues.propertyState);
-          if (statute) {
-            if (!fieldValues.statuteCitation) fieldValues.statuteCitation = statute.statuteCitation;
-            if (!fieldValues.statuteDeadline) fieldValues.statuteDeadline = statute.returnDeadlineLabel;
-          }
-        }
-
-        // The server already checked the returned residence/property pair. Applying
-        // those saved fields must not interrupt the next edit with a second load.
-        // A changed declaration, retry, different job or different link still fetches.
-        fetchedStageIdRef.current = stagePolicyKey(activeStageId!, notice.slug, payload.policyNexus || {});
         setServerStageData({
-          stageId: activeStageId!,
+          requestKey,
+          approvedKey: stagePolicyKey(stageId, notice.slug, fieldValues),
+          savedLink: { consumerResidenceState: fieldValues.consumerResidenceState, propertyState: fieldValues.propertyState, expiresAt: payload.expiresAt },
           fieldValues,
           tier: stageTier,
         });
-      } catch (err: any) {
-        if (!isMounted) return;
-        console.warn('[useAgentHydration] Could not load saved draft:', err);
-        setStageError(err.message || 'Failed to load saved draft');
-      } finally {
-        if (isMounted) {
-          setIsLoadingStage(false);
-        }
+      } catch {
+        if (!signal.aborted) setFailure({ key: requestKey, issue: savedDraftIssue(503, {}) });
       }
     }
 
-    fetchStagedDraft();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [activeStageId, notice, fetchCount, currentValues.consumerResidenceState, currentValues.propertyState]);
+    void fetchStagedDraft(activeStageId, fetchKey);
+    return () => controller.abort();
+  }, [activeStageId, notice, fetchKey, fetchCount, matchingStage]);
 
   // Combine hydration layers:
   // Initial -> Server Stage -> Direct URL Query Params (Query params take top priority)
   const hydratedValues = useMemo<Record<string, string>>(() => {
-    return {
-      ...(serverStageData ? serverStageData.fieldValues : {}),
-      ...urlParamExtraction.values,
-    };
-  }, [serverStageData, urlParamExtraction.values]);
+    if (activeStageId && !matchingStage) return {};
+    return { ...matchingStage?.fieldValues, ...urlParamExtraction.values };
+  }, [activeStageId, matchingStage, urlParamExtraction.values]);
 
   const hydratedTier = useMemo<MailTierId | null>(() => {
     if (urlParamExtraction.explicitKeys.includes('tier')) return urlParamExtraction.tier;
-    return serverStageData?.tier || urlParamExtraction.tier;
-  }, [urlParamExtraction, serverStageData]);
+    return matchingStage?.tier || urlParamExtraction.tier;
+  }, [urlParamExtraction, matchingStage]);
 
   // Staged Source computation
   const stagedSource = useMemo<'stage' | 'url_params' | null>(() => {
-    if (activeStageId && (serverStageData || isLoadingStage || stageError)) {
+    if (activeStageId) {
       return 'stage';
     }
     if (urlParamExtraction.hasDirectParams || Object.keys(urlParamExtraction.values).length > 0) {
       return 'url_params';
     }
     return null;
-  }, [activeStageId, serverStageData, isLoadingStage, stageError, urlParamExtraction]);
+  }, [activeStageId, urlParamExtraction]);
 
   const isStaged = stagedSource !== null;
 
@@ -448,6 +450,9 @@ export function useAgentHydration({
     shouldJumpToSignature,
     isLoadingStage,
     stageError,
+    stageIssue,
+    stageReady,
+    savedLink: matchingStage?.savedLink,
     retryStageLoad,
     startFresh,
   };

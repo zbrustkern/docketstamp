@@ -59,6 +59,9 @@ export const US_STATE_CODES = [
   'SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','DC',
 ] as const;
 const STATE_SET = new Set<string>(US_STATE_CODES);
+export const GEOGRAPHIC_EXCLUSIONS = ['AZ', 'CA', 'NC'] as const;
+export const CREDIT_HOLD_SLUG = 'credit-report-dispute-request';
+export const GEOGRAPHIC_AVAILABILITY_MESSAGE = 'DocketStamp is not currently available for residents of, or rental properties in, Arizona, California, or North Carolina.';
 const ALLOWED_MESSAGE = 'This notice is currently available for the information provided.';
 const UNAVAILABLE_MESSAGE = 'This notice is not currently available.';
 const LOCATION_MESSAGE = 'Choose the state where you live to check availability.';
@@ -76,8 +79,42 @@ function ruleNeedsState(rule: GeoRule): boolean {
   return rule.mode !== 'all' && rule.states.length > 0;
 }
 
+function validRules(rules: GeoRule[]): boolean {
+  return Array.isArray(rules) && rules.every(rule => rule &&
+    ['all', 'allowlist', 'blocklist'].includes(rule.mode) && Array.isArray(rule.states) &&
+    rule.states.every(state => STATE_SET.has(state)) && new Set(rule.states).size === rule.states.length &&
+    (rule.mode !== 'all' || rule.states.length === 0));
+}
+
+/** Intersect rules within one dimension; never intersect residence with property. */
+export function effectiveAllowedStates(rules: GeoRule[]): string[] {
+  if (!validRules(rules)) return [];
+  return US_STATE_CODES.filter(state => rules.every(rule => rule.mode === 'all' ||
+    (rule.mode === 'allowlist' ? rule.states.includes(state) : !rule.states.includes(state))));
+}
+
+export function hasStandardGeography(entry: PublicTemplateAvailability): boolean {
+  const standard = US_STATE_CODES.filter(state => !GEOGRAPHIC_EXCLUSIONS.includes(state as typeof GEOGRAPHIC_EXCLUSIONS[number]));
+  const matches = (rules: GeoRule[]) => {
+    const allowed = effectiveAllowedStates(rules);
+    return allowed.length === standard.length && standard.every(state => allowed.includes(state));
+  };
+  return matches(entry.residenceRules) && (entry.category !== 'tenant' || matches(entry.propertyRules));
+}
+
+/** Build a proposal only; the human-confirmed audited mutation persists it. */
+export function withGeographicExclusions(rule: GeoRule): GeoRule {
+  if (!validRules([rule])) throw new Error('INVALID_GEOGRAPHIC_RULE');
+  return rule.mode === 'allowlist'
+    ? { mode: 'allowlist', states: rule.states.filter(state => !GEOGRAPHIC_EXCLUSIONS.includes(state as typeof GEOGRAPHIC_EXCLUSIONS[number])) }
+    : { mode: 'blocklist', states: [...new Set([...rule.states, ...GEOGRAPHIC_EXCLUSIONS])] };
+}
+
 function evaluateRules(rules: GeoRule[], value: string | undefined, field: string): AvailabilityDecision | null {
   const state = cleanState(value);
+  if (effectiveAllowedStates(rules).length === 0) {
+    return { allowed: false, code: 'LOCATION_UNAVAILABLE', message: UNAVAILABLE_MESSAGE, requiredFields: [] };
+  }
   if (state === '__INVALID__') {
     return { allowed: false, code: 'INVALID_LOCATION', message: field === 'consumerResidenceState' ? LOCATION_MESSAGE : PROPERTY_MESSAGE, requiredFields: [field] };
   }
@@ -92,13 +129,16 @@ function evaluateRules(rules: GeoRule[], value: string | undefined, field: strin
   for (const rule of relevant) {
     const contains = rule.states.includes(state);
     if ((rule.mode === 'allowlist' && !contains) || (rule.mode === 'blocklist' && contains)) {
-      return { allowed: false, code: 'LOCATION_UNAVAILABLE', message: UNAVAILABLE_MESSAGE, requiredFields: [] };
+      return { allowed: false, code: 'LOCATION_UNAVAILABLE', message: GEOGRAPHIC_EXCLUSIONS.includes(state as typeof GEOGRAPHIC_EXCLUSIONS[number]) ? GEOGRAPHIC_AVAILABILITY_MESSAGE : UNAVAILABLE_MESSAGE, requiredFields: [] };
     }
   }
   return null;
 }
 
 export function evaluateTemplateAvailability(entry: PublicTemplateAvailability, nexus: PolicyNexus): AvailabilityDecision {
+  if (!entry || typeof entry.available !== 'boolean' || !validRules(entry.residenceRules) || !validRules(entry.propertyRules)) {
+    return { allowed: false, code: 'TEMPLATE_POLICY_UNAVAILABLE', message: UNAVAILABLE_MESSAGE, requiredFields: [] };
+  }
   if (!entry.available) {
     return { allowed: false, code: entry.reasonCode || 'TEMPLATE_UNAVAILABLE', message: entry.reason || UNAVAILABLE_MESSAGE, requiredFields: [] };
   }
@@ -106,6 +146,8 @@ export function evaluateTemplateAvailability(entry: PublicTemplateAvailability, 
   const property = entry.propertyRules.length
     ? evaluateRules(entry.propertyRules, nexus.propertyState, 'propertyState')
     : null;
+  const blocked = [residence, property].find(item => item?.code === 'LOCATION_UNAVAILABLE');
+  if (blocked) return blocked;
   const invalid = [residence, property].filter((item) => item?.code === 'INVALID_LOCATION') as AvailabilityDecision[];
   if (invalid.length) return { ...invalid[0], requiredFields: invalid.flatMap((item) => item.requiredFields) };
   const missing = [residence, property].filter((item) => item?.code === 'LOCATION_REQUIRED') as AvailabilityDecision[];
@@ -115,9 +157,12 @@ export function evaluateTemplateAvailability(entry: PublicTemplateAvailability, 
   return { allowed: true, code: 'AVAILABLE', message: ALLOWED_MESSAGE, requiredFields: [] };
 }
 
-/** Public discovery cannot assume a residence or property declaration. */
+/** Discovery shows examples when some declaration can pass each applicable dimension.
+ * This is never authorization to prepare a personalized letter. */
 export function isPublicTemplateEligible(entry: PublicTemplateAvailability): boolean {
-  return entry.available && evaluateTemplateAvailability(entry, {}).allowed;
+  return entry.available === true && validRules(entry.residenceRules) && validRules(entry.propertyRules) &&
+    effectiveAllowedStates(entry.residenceRules).length > 0 &&
+    (entry.category !== 'tenant' || effectiveAllowedStates(entry.propertyRules).length > 0);
 }
 export function getPubliclyEligibleSlugs(data: PublicAvailabilityResponse | null | undefined): string[] {
   return data?.templates.filter(isPublicTemplateEligible).map(entry => entry.slug) ?? [];

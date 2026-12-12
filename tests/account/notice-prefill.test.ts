@@ -28,7 +28,7 @@ test("account prefill stages address fields in POST body and returns an opaque s
     let postedUrl = "";
     let postedBody: Record<string, unknown> | undefined;
 
-    const staged = await stageNoticePrefill({ noticeSlug: slug, recipient, sender }, {
+    const staged = await stageNoticePrefill({ noticeSlug: slug, recipient, sender, policyNexus: { consumerResidenceState: "IL" } }, {
       origin,
       fetchImpl: async (url, init) => {
         postedUrl = String(url);
@@ -51,6 +51,7 @@ test("account prefill stages address fields in POST body and returns an opaque s
         city: "Chicago", state: "IL", zip: "60601",
       },
       fieldValues: {
+        consumerResidenceState: "IL",
         recipientFormalName: "Riley Sample", recipientAddressLine1: "123 Example St",
         recipientAddressLine2: "Unit 4", recipientCity: "Madison", recipientState: "WI", recipientZip: "53703",
         senderFullName: "Casey Sample", senderAddressLine1: "9 Example Ave", senderAddressLine2: "Suite 2",

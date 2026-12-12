@@ -15,12 +15,12 @@ import { createCardPaymentIntent } from '@/lib/stripe';
 import { validateDiscount } from '@/lib/discount';
 import { Order } from '@/lib/types';
 import { createDocumentIntegrityEvidence } from '@/lib/docket/integrity-evidence';
-import { createOrderUnderPolicy } from '@/lib/template-policy-store';
+import { checkTemplateAvailability, createOrderUnderPolicy } from '@/lib/template-policy-store';
 import { PolicyNexus } from '@/src/lib/docket/template-policy';
 import { isMailingReadyForCheckout } from '@/lib/checkout-readiness';
 import { validateNoticeInput } from '@/lib/docket/input-validation';
 import { getAddressDigest, verifyAddressVerificationEvidence, type AddressEvidenceAddress } from '@/lib/docket/address-verification-evidence';
-import { createCapability, createAttemptId, reserveAttempt, setAttemptState, sha256, updateOrderAttemptState } from '@/src/lib/checkout-attempts/store';
+import { createCapability, createAttemptId, hasCheckoutRequest, reserveAttempt, setAttemptState, sha256, updateOrderAttemptState } from '@/src/lib/checkout-attempts/store';
 import { verifyUsAddress } from '@/lib/fulfillment/lob';
 import { addressVerificationStatusLabel } from '@/lib/docket/address-verification-status';
 import { resolvePaymentMode } from '@/lib/payment-mode';
@@ -123,6 +123,60 @@ export async function POST(req: NextRequest) {
       }
       throw err;
     }
+    const policyNexus: PolicyNexus = {
+      consumerResidenceState: rawUserValues?.consumerResidenceState,
+      propertyState: rawUserValues?.propertyState,
+    };
+    const draftId = typeof rawDraftId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(rawDraftId)
+      ? rawDraftId
+      : `draft_${crypto.randomBytes(16).toString('hex')}`;
+    const draftRevision = Number.isSafeInteger(rawDraftRevision) && rawDraftRevision >= 0 ? rawDraftRevision : 0;
+    const checkoutCapability = typeof rawCheckoutCapability === 'string' && rawCheckoutCapability.length >= 32 && rawCheckoutCapability.length <= 256
+      ? rawCheckoutCapability
+      : createCapability();
+    const idempotencyKey = typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.length >= 8 && rawIdempotencyKey.length <= 128
+      ? rawIdempotencyKey
+      : crypto.randomUUID();
+
+    if (validatedInput.success && !isMailingReadyForCheckout()) {
+      return privateJson({ error: 'Mailing checkout is temporarily unavailable. Nothing was charged.', code: 'MAILING_UNAVAILABLE' }, { status: 503 });
+    }
+    let authenticatedUserId: string | undefined;
+    const authHeader = req.headers.get('authorization');
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.substring(7).trim();
+      if (token) {
+        try {
+          const decoded = await verifyFirebaseIdToken(token);
+          if (decoded?.uid) {
+            authenticatedUserId = decoded.uid;
+          }
+        } catch {
+          console.warn('[lock-and-intent] Could not verify account identity.');
+        }
+      }
+    }
+
+    // Verified identity is the sole account-ownership authority. An invalid or
+    // missing token creates an isolated guest capability scope; body userId is ignored.
+    const capabilityDigest = sha256(checkoutCapability);
+    const scopeId = authenticatedUserId ? sha256(`user:${authenticatedUserId}`) : sha256(`guest:${capabilityDigest}`);
+
+    // New work must pass before CASS or an attempt reservation. Existing
+    // scoped keys still have to match the complete digest at reservation, and
+    // only a persisted frozen order can authorize a replay.
+    const requestKeyDigest = sha256(idempotencyKey);
+    const check = await checkTemplateAvailability(notice.slug, policyNexus).catch(() => null);
+    if (!check?.decision.allowed && !await hasCheckoutRequest(scopeId, requestKeyDigest)) {
+      if (!check) {
+        return privateJson({ error: 'Availability is temporarily unavailable. Please retry.', code: 'AVAILABILITY_UNAVAILABLE' }, { status: 503 });
+      }
+      return privateJson({
+        error: check.decision.message, code: check.decision.code,
+        details: { requiredFields: check.decision.requiredFields },
+      }, { status: 403 });
+    }
+
     if (!validatedInput.success) {
       return privateJson(
         {
@@ -132,10 +186,6 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const policyNexus: PolicyNexus = {
-      consumerResidenceState: rawUserValues.consumerResidenceState,
-      propertyState: rawUserValues.propertyState,
-    };
     const userValues = validatedInput.userValues;
     // Structured addresses are optional: the ordinary workspace submits postal
     // fields in userValues. Bind proofs to the same effective addresses that
@@ -155,21 +205,7 @@ export async function POST(req: NextRequest) {
       ...validatedInput.recipientAddress,
     };
 
-    const draftId = typeof rawDraftId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(rawDraftId)
-      ? rawDraftId
-      : `draft_${crypto.randomBytes(16).toString('hex')}`;
-    const draftRevision = Number.isSafeInteger(rawDraftRevision) && rawDraftRevision >= 0 ? rawDraftRevision : 0;
-    const checkoutCapability = typeof rawCheckoutCapability === 'string' && rawCheckoutCapability.length >= 32 && rawCheckoutCapability.length <= 256
-      ? rawCheckoutCapability
-      : createCapability();
-    const idempotencyKey = typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.length >= 8 && rawIdempotencyKey.length <= 128
-      ? rawIdempotencyKey
-      : crypto.randomUUID();
-
     const addressEvidenceValues = verificationEvidence && typeof verificationEvidence === 'object' ? verificationEvidence : {};
-    if (!isMailingReadyForCheckout()) {
-      return privateJson({ error: 'Mailing checkout is temporarily unavailable. Nothing was charged.', code: 'MAILING_UNAVAILABLE' }, { status: 503 });
-    }
     const allowedAddressProviderModes = process.env.NODE_ENV === 'test'
       ? ['live_cass', 'staging_mock_cass', 'local_mock'] as const
       : process.env.LOB_ENV === 'staging_mock_cass'
@@ -369,28 +405,6 @@ export async function POST(req: NextRequest) {
       lockedAt
     );
 
-    // 7. Invariant 5: Freeze-Before-Pay Snapshot Persistence
-    let authenticatedUserId: string | undefined;
-    const authHeader = req.headers.get('authorization');
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7).trim();
-      if (token) {
-        try {
-          const decoded = await verifyFirebaseIdToken(token);
-          if (decoded?.uid) {
-            authenticatedUserId = decoded.uid;
-          }
-        } catch (authErr) {
-          console.warn('[lock-and-intent] Failed to verify Authorization Bearer token:', authErr);
-        }
-      }
-    }
-
-    // Verified identity is the sole account-ownership authority. An invalid or
-    // missing token creates an isolated guest capability scope; body userId is ignored.
-    const capabilityDigest = sha256(checkoutCapability);
-    const scopeId = authenticatedUserId ? sha256(`user:${authenticatedUserId}`) : sha256(`guest:${capabilityDigest}`);
-
     const orderId = `order_${crypto.randomBytes(16).toString('hex')}`;
     const viewToken = `tok_${crypto.randomBytes(16).toString('hex')}`;
     const attemptId = createAttemptId();
@@ -409,101 +423,7 @@ export async function POST(req: NextRequest) {
     // supersession can later choose a mode-safe resolver without trusting IDs.
     const checkoutPaymentMode = finalAmountInCents > 0 ? resolvePaymentMode() : undefined;
 
-    const attemptReservation = await reserveAttempt({
-      attemptId,
-      orderId,
-      ownerUid: authenticatedUserId,
-      capabilityDigest,
-      draftId,
-      draftRevision,
-      requestKeyDigest: sha256(idempotencyKey),
-      payloadDigest: requestPayloadDigest,
-      snapshotHash: sha256(frozenHtmlPayload),
-      quoteVersion,
-      pricingVersion,
-      amountInCents: finalAmountInCents,
-      currency: 'usd',
-      paymentMode: checkoutPaymentMode,
-      tier: activeTier,
-      scopeId,
-    });
-    if (attemptReservation.kind === 'conflict') {
-      return privateJson({ error: 'This idempotency key was already used for different checkout details.', code: 'IDEMPOTENCY_KEY_REUSED' }, { status: 409 });
-    }
-    if (attemptReservation.kind === 'active_attempt') {
-      return privateJson({ error: 'Resolve the previous checkout attempt before creating another payment.', code: 'CHECKOUT_ATTEMPT_ACTIVE', attemptId: attemptReservation.attempt.attemptId, state: attemptReservation.attempt.state }, { status: 409 });
-    }
-    if (attemptReservation.kind === 'replay') {
-      let prior = attemptReservation.attempt;
-      const priorOrder = await getOrderById(prior.orderId);
-      if (!priorOrder) {
-        if (prior.state === 'creating') {
-          // The original request can still be committing its policy-bound
-          // snapshot. Absence is not proof that the creator has stopped.
-          return privateJson({ error: 'Checkout initialization is still in progress. Retry this same request.', code: 'CHECKOUT_ATTEMPT_BUSY', attemptId: prior.attemptId }, { status: 409 });
-        }
-        return privateJson({ error: 'The prior checkout snapshot could not be loaded.', code: 'CHECKOUT_ATTEMPT_UNAVAILABLE' }, { status: 503 });
-      }
-      if (!['creating', 'locked'].includes(prior.state) || priorOrder.status !== 'PENDING_PAYMENT') {
-        return privateJson({ error: 'This checkout is no longer awaiting payment. Resolve its status before continuing.', code: 'CHECKOUT_REVIEW_NOT_CURRENT' }, { status: 409 });
-      }
-      const frozenReview = persistedFrozenReview(priorOrder, prior);
-      if (prior.amountInCents > 0) {
-        let currentMode;
-        try { currentMode = resolvePaymentMode(); } catch { currentMode = undefined; }
-        const persistedMode = prior.paymentMode || priorOrder.paymentMode;
-        if (!persistedMode || !currentMode || persistedMode !== currentMode || priorOrder.paymentMode !== persistedMode ||
-            (prior.paymentMode && prior.paymentMode !== persistedMode)) {
-          return privateJson({ error: 'The saved checkout payment mode cannot be safely resumed in this runtime.', code: 'CHECKOUT_PAYMENT_MODE_MISMATCH' }, { status: 409 });
-        }
-      }
-      if (prior.state === 'creating' && prior.amountInCents > 0 && !prior.paymentIntentId && priorOrder.status === 'PENDING_PAYMENT') {
-        // Recover the original Stripe request with its stable provider idempotency key.
-        // Stripe returns the same PaymentIntent if the first response was lost.
-        const recoveredPayment = await createCardPaymentIntent({
-          orderId: prior.orderId,
-          customerEmail: priorOrder.customerEmail || undefined,
-          amountInCents: prior.amountInCents,
-          metadata: {
-            orderId: prior.orderId,
-            docketId: String(priorOrder.docketId || ''),
-            tier: prior.tier,
-            noticeSlug: String(priorOrder.noticeType || ''),
-            product: 'docketstamp',
-            checkoutAttemptId: prior.attemptId,
-            draftRevision: String(prior.draftRevision),
-            snapshotHash: prior.snapshotHash,
-          },
-          idempotencyKey: `docketstamp_${prior.attemptId}`,
-        });
-        await updateOrderStatus(prior.orderId, { stripePaymentId: recoveredPayment.paymentIntentId, checkoutPaymentIntentId: recoveredPayment.paymentIntentId });
-        prior = await setAttemptState(prior.attemptId, 'locked', {
-          paymentIntentId: recoveredPayment.paymentIntentId,
-          clientSecret: recoveredPayment.clientSecret || undefined,
-        });
-        await updateOrderAttemptState(prior.orderId, prior);
-      }
-      return privateJson({
-        ...frozenReview,
-        orderId: prior.orderId,
-        viewToken: priorOrder.viewToken,
-        clientSecret: prior.clientSecret || null,
-        paymentIntentId: prior.paymentIntentId || null,
-        docketId: priorOrder.docketId,
-        amountCents: prior.amountInCents,
-        tier: prior.tier,
-        isFree: prior.amountInCents === 0,
-        discountCode: priorOrder.discountCode,
-        attemptId: prior.attemptId,
-        draftId: prior.draftId,
-        draftRevision: prior.draftRevision,
-        quoteVersion: prior.quoteVersion,
-        pricingVersion: prior.pricingVersion,
-        snapshotHash: prior.snapshotHash,
-        checkoutCapability,
-      });
-    }
-
+    const snapshotHash = sha256(frozenHtmlPayload);
     const cleanSessionId = typeof telemetrySessionId === 'string' && telemetrySessionId.trim()
       ? telemetrySessionId.trim().slice(0, 100)
       : typeof altSessionId === 'string' && altSessionId.trim()
@@ -616,7 +536,7 @@ export async function POST(req: NextRequest) {
     const frozenSenderAddress = freezeMailingAddress(orderRecord.returnAddress);
     const frozenRecipientAddress = freezeMailingAddress(orderRecord.recipientAddress);
     const frozenReviewHash = computeFrozenReviewHash({
-      snapshotHash: attemptReservation.attempt.snapshotHash,
+      snapshotHash,
       frozenSenderAddress, frozenRecipientAddress, attemptId, orderId, docketId,
       draftId, draftRevision, quoteVersion, pricingVersion, tier: activeTier, amountCents: finalAmountInCents,
     });
@@ -624,7 +544,25 @@ export async function POST(req: NextRequest) {
 
     // Commit snapshot before requesting payment credentials
     failureCode = 'ORDER_PERSISTENCE';
-    const policyCommit = await createOrderUnderPolicy(orderRecord as any, notice.slug, policyNexus, {
+    const attemptReservation = await reserveAttempt({
+      attemptId,
+      orderId,
+      ownerUid: authenticatedUserId,
+      capabilityDigest,
+      draftId,
+      draftRevision,
+      requestKeyDigest,
+      payloadDigest: requestPayloadDigest,
+      snapshotHash,
+      quoteVersion,
+      pricingVersion,
+      amountInCents: finalAmountInCents,
+      currency: 'usd',
+      paymentMode: checkoutPaymentMode,
+      tier: activeTier,
+      scopeId,
+      policyNexus,
+    }, tx => createOrderUnderPolicy(orderRecord, notice.slug, policyNexus, {
       eventId: `document_locked:${orderId}`,
       eventName: 'document_locked',
       environment: serverEnvironment(),
@@ -641,20 +579,90 @@ export async function POST(req: NextRequest) {
       classification: 'unresolved',
       classificationEvidenceRef: `orders/${orderId}`,
       safeProperties: { result: 'locked' },
-    }, acquisitionClicks);
-    if (!policyCommit.ok) {
-      await setAttemptState(attemptId, 'cancelled');
+    }, acquisitionClicks, tx));
+    if (attemptReservation.kind === 'unavailable') {
       return privateJson({
-        error: policyCommit.decision.message,
-        code: policyCommit.decision.code,
-        details: { requiredFields: policyCommit.decision.requiredFields },
+        error: attemptReservation.decision.message,
+        code: attemptReservation.decision.code,
+        details: { requiredFields: attemptReservation.decision.requiredFields },
       }, { status: 403 });
     }
-    await setAttemptState(attemptId, 'creating', {
-      policyRevision: policyCommit.revision,
-      templateContentDigest: policyCommit.contentDigest,
-      policyNexus,
-    });
+    if (attemptReservation.kind === 'conflict') {
+      return privateJson({ error: 'This idempotency key was already used for different checkout details.', code: 'IDEMPOTENCY_KEY_REUSED' }, { status: 409 });
+    }
+    if (attemptReservation.kind === 'active_attempt') {
+      return privateJson({ error: 'Resolve the previous checkout attempt before creating another payment.', code: 'CHECKOUT_ATTEMPT_ACTIVE', attemptId: attemptReservation.attempt.attemptId, state: attemptReservation.attempt.state }, { status: 409 });
+    }
+    if (attemptReservation.kind === 'replay') {
+      let prior = attemptReservation.attempt;
+      const priorOrder = await getOrderById(prior.orderId);
+      if (!priorOrder) {
+        if (prior.state === 'creating') {
+          // The original request can still be committing its policy-bound
+          // snapshot. Absence is not proof that the creator has stopped.
+          return privateJson({ error: 'Checkout initialization is still in progress. Retry this same request.', code: 'CHECKOUT_ATTEMPT_BUSY', attemptId: prior.attemptId }, { status: 409 });
+        }
+        return privateJson({ error: 'The prior checkout snapshot could not be loaded.', code: 'CHECKOUT_ATTEMPT_UNAVAILABLE' }, { status: 503 });
+      }
+      if (!['creating', 'locked'].includes(prior.state) || priorOrder.status !== 'PENDING_PAYMENT') {
+        return privateJson({ error: 'This checkout is no longer awaiting payment. Resolve its status before continuing.', code: 'CHECKOUT_REVIEW_NOT_CURRENT' }, { status: 409 });
+      }
+      const frozenReview = persistedFrozenReview(priorOrder, prior);
+      if (prior.amountInCents > 0) {
+        let currentMode;
+        try { currentMode = resolvePaymentMode(); } catch { currentMode = undefined; }
+        const persistedMode = prior.paymentMode || priorOrder.paymentMode;
+        if (!persistedMode || !currentMode || persistedMode !== currentMode || priorOrder.paymentMode !== persistedMode ||
+            (prior.paymentMode && prior.paymentMode !== persistedMode)) {
+          return privateJson({ error: 'The saved checkout payment mode cannot be safely resumed in this runtime.', code: 'CHECKOUT_PAYMENT_MODE_MISMATCH' }, { status: 409 });
+        }
+      }
+      if (prior.state === 'creating' && prior.amountInCents > 0 && !prior.paymentIntentId && priorOrder.status === 'PENDING_PAYMENT') {
+        // Recover the original Stripe request with its stable provider idempotency key.
+        // Stripe returns the same PaymentIntent if the first response was lost.
+        const recoveredPayment = await createCardPaymentIntent({
+          orderId: prior.orderId,
+          customerEmail: priorOrder.customerEmail || undefined,
+          amountInCents: prior.amountInCents,
+          metadata: {
+            orderId: prior.orderId,
+            docketId: String(priorOrder.docketId || ''),
+            tier: prior.tier,
+            noticeSlug: String(priorOrder.noticeType || ''),
+            product: 'docketstamp',
+            checkoutAttemptId: prior.attemptId,
+            draftRevision: String(prior.draftRevision),
+            snapshotHash: prior.snapshotHash,
+          },
+          idempotencyKey: `docketstamp_${prior.attemptId}`,
+        });
+        await updateOrderStatus(prior.orderId, { stripePaymentId: recoveredPayment.paymentIntentId, checkoutPaymentIntentId: recoveredPayment.paymentIntentId });
+        prior = await setAttemptState(prior.attemptId, 'locked', {
+          paymentIntentId: recoveredPayment.paymentIntentId,
+          clientSecret: recoveredPayment.clientSecret || undefined,
+        });
+        await updateOrderAttemptState(prior.orderId, prior);
+      }
+      return privateJson({
+        ...frozenReview,
+        orderId: prior.orderId,
+        viewToken: priorOrder.viewToken,
+        clientSecret: prior.clientSecret || null,
+        paymentIntentId: prior.paymentIntentId || null,
+        docketId: priorOrder.docketId,
+        amountCents: prior.amountInCents,
+        tier: prior.tier,
+        isFree: prior.amountInCents === 0,
+        discountCode: priorOrder.discountCode,
+        attemptId: prior.attemptId,
+        draftId: prior.draftId,
+        draftRevision: prior.draftRevision,
+        quoteVersion: prior.quoteVersion,
+        pricingVersion: prior.pricingVersion,
+        snapshotHash: prior.snapshotHash,
+        checkoutCapability,
+      });
+    }
 
     // A 100% discount is still a fully frozen notice order, but it does not
     // require a zero-dollar Stripe PaymentIntent. The free-order endpoint binds
@@ -736,8 +744,8 @@ export async function POST(req: NextRequest) {
       response.cookies.set(GOOGLE_CONVERSION_CONSENT_COOKIE, newCookieToken, consentCookieOptions());
     }
     return response;
-  } catch (error: any) {
-    console.error('[/api/docket/lock-and-intent Error]', error);
+  } catch {
+    console.error('[lock-and-intent] Checkout failed', failureCode);
     return privateJson(
       {
         code: failureCode,

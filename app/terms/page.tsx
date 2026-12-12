@@ -1,7 +1,11 @@
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Scale, Shield, AlertTriangle } from "lucide-react";
-import { STATUTORY_COMPLIANCE_DISCLOSURE } from "@/src/lib/docket/guardrails";
+import { ArrowLeft, Scale, AlertTriangle } from "lucide-react";
+import { STATUTORY_COMPLIANCE_DISCLOSURE, UPL_COMPLIANCE_FOOTER_TEXT } from "@/src/lib/docket/guardrails";
+import { getPublicAvailabilityForRequest } from "@/lib/public-template-availability";
+import { GeographicAvailabilitySection } from "@/src/components/docket/GeographicAvailability";
+
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: "Terms of Service & UPL Notice — DocketStamp",
@@ -9,7 +13,8 @@ export const metadata = {
     "Terms of service, statutory self-help positioning, unauthorized practice of law disclosures, and postal delivery notices for DocketStamp (Western Amalgamated).",
 };
 
-export default function TermsPage() {
+export default async function TermsPage() {
+  const availability = await getPublicAvailabilityForRequest();
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 selection:bg-amber-100 selection:text-amber-900 pb-20">
       {/* Top Header */}
@@ -110,6 +115,8 @@ export default function TermsPage() {
               You may use a browser assistant you authorize to operate the same controls on your behalf. Saving or opening a draft does not authorize a signature or payment. When you adopt a typed signature, DocketStamp records that choice and places the typed signature line (<code>/s/ [Full Name]</code>) on the prepared notice. You remain responsible for the facts supplied, the recipient, the final letter and the payment you authorize. The typed signature line is not a court filing or a sworn statement.
             </p>
           </section>
+          <GeographicAvailabilitySection number={5} initialAvailability={availability} />
+          <p className="text-xs text-slate-400">{UPL_COMPLIANCE_FOOTER_TEXT('DS-2026-DEMO')}</p>
         </div>
       </main>
     </div>

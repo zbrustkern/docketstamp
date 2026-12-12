@@ -12,9 +12,10 @@ test('a frozen order survives a later pause while a new lock is denied before pa
   ]);
   const policyRef = firestoreDb.collection('template_availability_v1').doc('policy_local');
   await policyRef.delete();
+  const initialPolicy = await policy.getPolicyDocument();
   const runId = Date.now();
   const userValues = {
-    senderFullName: 'Taylor Morgan', senderAddressLine1: '77 Lake Street, Unit 5', senderCity: 'Chicago', senderState: 'IL', senderZip: '60601',
+    consumerResidenceState: 'IL', senderFullName: 'Taylor Morgan', senderAddressLine1: '77 Lake Street, Unit 5', senderCity: 'Chicago', senderState: 'IL', senderZip: '60601',
     recipientFormalName: 'Carmel Property Group', recipientAddressLine1: '18 Main Street', recipientCity: 'Carmel', recipientState: 'IN', recipientZip: '46032',
     propertyState: 'IN', basisForRequest: 'My records show no refund received.', rentalPropertyCity: 'Carmel', rentalPropertyZip: '46032', vacatedPremisesAddress: '77 Lake Street, Unit 5, Chicago, IL 60601', moveOutDate: '2026-09-01',
     depositAmount: '$1,500.00', amountReceivedToDate: '$0.00', balanceRequested: '$1,500.00', responseDays: '14 calendar days',
@@ -47,7 +48,7 @@ test('a frozen order survives a later pause while a new lock is denied before pa
 
     const paused = await policy.commitTemplateMutation('test-owner', {
       action: 'set_global', requestId: `lock-gate-${runId}`, reason: 'Test pause cutoff after a frozen order.', expectedRevision: 0,
-      global: { enabled: false, requireCurrentReview: false, residence: { mode: 'all', states: [] }, property: { mode: 'all', states: [] } },
+      global: { ...initialPolicy.global, enabled: false },
     });
     assert.equal(paused.revision, 1);
 

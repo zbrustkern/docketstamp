@@ -12,6 +12,7 @@ import {
   GlobalTemplatePolicy, PolicyNexus, PublicAvailabilityResponse, PublicTemplateAvailability,
   TemplatePolicy, TemplatePolicyDocument, TemplateReview, TemplateSettings,
   TemplateSource, US_STATE_CODES, evaluateTemplateAvailability,
+  CREDIT_HOLD_SLUG, GEOGRAPHIC_EXCLUSIONS, effectiveAllowedStates, isPublicTemplateEligible, withGeographicExclusions,
 } from '@/src/lib/docket/template-policy';
 import { serverEnvironment } from '@/lib/admin-console/commands/access';
 
@@ -29,7 +30,7 @@ const MAX_HISTORY = 25;
 const ALL_RULE: GeoRule = { mode: 'all', states: [] };
 const DEFAULT_GLOBAL: GlobalTemplatePolicy = {
   enabled: true, requireCurrentReview: false,
-  residence: { ...ALL_RULE }, property: { ...ALL_RULE },
+  residence: withGeographicExclusions(ALL_RULE), property: withGeographicExclusions(ALL_RULE),
 };
 const EMPTY_REVIEW: TemplateReview = {
   status: 'unreviewed', reviewer: '', reviewedAt: null, reviewBy: null,
@@ -168,8 +169,37 @@ function validHttpUrl(value: string): boolean {
 
 function defaultDocument(environment: TemplatePolicyDocument['environment']): TemplatePolicyDocument {
   const templates: Record<string, TemplatePolicy> = {};
-  for (const notice of ALL_NOTICE_CARTRIDGES) templates[notice.slug] = MIGRATION_ENABLED_SLUGS.has(notice.slug) ? defaultTemplate() : futureTemplate();
-  return { schemaVersion: 1, revision: 0, environment, global: DEFAULT_GLOBAL, templates, updatedAt: null, updatedBy: null };
+  for (const notice of ALL_NOTICE_CARTRIDGES) templates[notice.slug] = MIGRATION_ENABLED_SLUGS.has(notice.slug) && notice.slug !== CREDIT_HOLD_SLUG ? defaultTemplate() : futureTemplate();
+  return { schemaVersion: 1, revision: 0, environment, global: structuredClone(DEFAULT_GLOBAL), templates, updatedAt: null, updatedBy: null };
+}
+
+function assertProtectedPolicyChange(before: TemplatePolicyDocument, after: TemplatePolicyDocument): void {
+  // Legacy unrestricted documents stay unchanged until the audited rollout.
+  // No save may restore a protected state that this dimension already excludes,
+  // including while globally paused; a later enable must not expose it again.
+  const protects = (previous: GeoRule[], proposed: GeoRule[]) => {
+    const wasAllowed = effectiveAllowedStates(previous);
+    const willAllow = effectiveAllowedStates(proposed);
+    if (GEOGRAPHIC_EXCLUSIONS.some(state => !wasAllowed.includes(state) && willAllow.includes(state))) {
+      throw new Error('PROTECTED_GEOGRAPHY');
+    }
+  };
+  protects([before.global.residence], [after.global.residence]);
+  protects([before.global.property], [after.global.property]);
+  for (const notice of ALL_NOTICE_CARTRIDGES) {
+    const previous = before.templates[notice.slug] || futureTemplate();
+    const proposed = after.templates[notice.slug] || futureTemplate();
+    protects([before.global.residence, previous.residence], [after.global.residence, proposed.residence]);
+    if (notice.category === 'tenant') protects([before.global.property, previous.property], [after.global.property, proposed.property]);
+  }
+  const creditBefore = before.templates[CREDIT_HOLD_SLUG];
+  const creditAfter = after.templates[CREDIT_HOLD_SLUG];
+  if (creditAfter?.enabled && (!creditBefore?.enabled ||
+      (creditBefore.review.status === 'hold' && creditAfter.review.status !== 'hold'))) throw new Error('PROTECTED_CREDIT_HOLD');
+  const creditNotice = ALL_NOTICE_CARTRIDGES.find(notice => notice.slug === CREDIT_HOLD_SLUG);
+  if (creditNotice && !isPublicTemplateEligible(policyToPublicEntry(creditNotice, before)) && isPublicTemplateEligible(policyToPublicEntry(creditNotice, after))) {
+    throw new Error('PROTECTED_CREDIT_HOLD');
+  }
 }
 
 function validatePolicyDocument(input: unknown, environment: TemplatePolicyDocument['environment']): TemplatePolicyDocument {
@@ -298,9 +328,9 @@ export async function createStagedDraftUnderPolicy<T extends Record<string, any>
   });
 }
 
-export async function createOrderUnderPolicy<T extends Record<string, any>>(order: T, slug: string, nexus: PolicyNexus, measurementEvent?: ServerBusinessEventInput, acquisitionClicks: RawClick[] = []): Promise<{ ok: true; revision: number; contentDigest: string } | { ok: false; decision: AvailabilityDecision }> {
+export async function createOrderUnderPolicy<T extends Record<string, any>>(order: T, slug: string, nexus: PolicyNexus, measurementEvent?: ServerBusinessEventInput, acquisitionClicks: RawClick[] = [], transaction?: FirebaseFirestore.Transaction): Promise<{ ok: true; revision: number; contentDigest: string } | { ok: false; decision: AvailabilityDecision }> {
   const orderRef = firestoreDb.collection('orders').doc(String(order.id));
-  return firestoreDb.runTransaction(async (tx) => {
+  const commit = async (tx: FirebaseFirestore.Transaction) => {
     const { document } = await readPolicySnapshot(tx);
     const notice = ALL_NOTICE_CARTRIDGES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
     const decision = evaluatePolicy(document, slug, nexus);
@@ -317,10 +347,12 @@ export async function createOrderUnderPolicy<T extends Record<string, any>>(orde
     }
     if (measurementEvent) appendServerBusinessEvent(tx, measurementEvent);
     return { ok: true as const, revision: document.revision, contentDigest };
-  });
+  };
+  return transaction ? commit(transaction) : firestoreDb.runTransaction(commit);
 }
 
 export async function commitTemplateMutation(actorId: string, input: TemplateMutation): Promise<{ revision: number; auditId: string; duplicate?: boolean }> {
+  input = templateMutationSchema.parse(input);
   const environment = env();
   const canonicalDigest = sha256(stable(input));
   const requestKey = sha256(`${environment}:${actorId}:${input.requestId}`);
@@ -363,6 +395,7 @@ export async function commitTemplateMutation(actorId: string, input: TemplateMut
       next.templates[input.slug] = { ...input.settings, review };
       action = 'set_template'; targetId = input.slug;
     }
+    assertProtectedPolicyChange(document, next);
     next.revision += 1;
     next.updatedAt = happenedAt;
     next.updatedBy = actorId;

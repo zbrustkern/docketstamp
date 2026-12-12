@@ -1,6 +1,5 @@
-import { AGENT_CONTRACT_VERSION, STAGE_EXAMPLE, STAGE_INPUT_SCHEMA, PREVIEW_SCHEMA } from '@/src/lib/docket/agent-contract';
+import { AGENT_CONTRACT_VERSION, publicAgentCatalog, LOCATION_PROPERTIES, STAGE_INPUT_SCHEMA, PREVIEW_SCHEMA } from '@/src/lib/docket/agent-contract';
 import { publicOrigin } from '@/src/lib/docket/public-origin';
-import { isPublicTemplateEligible } from '@/src/lib/docket/template-policy';
 import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
 import { DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { NextResponse } from 'next/server';
@@ -26,9 +25,9 @@ export async function OPTIONS() {
 export async function GET() {
   let availability;
   try { availability = await getPublicTemplateAvailability(); } catch { return NextResponse.json({ error: 'Availability is temporarily unavailable.', code: 'AVAILABILITY_UNAVAILABLE' }, { status: 503, headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' } }); }
-  const available = new Set(availability.templates.filter(isPublicTemplateEligible).map((entry) => entry.slug));
-  const notices = getAllNotices().filter((notice) => available.has(notice.slug));
-  const recipients = getAllVerifiedRecipients();
+  const { jobs, stageExample, recipientAvailable } = publicAgentCatalog(availability);
+  const notices = getAllNotices().filter((notice) => jobs.has(notice.slug));
+  const recipients = getAllVerifiedRecipients().filter(recipientAvailable);
 
   const noticeSlugs = notices.map((n) => n.slug);
   const recipientIds = recipients.map((r) => r.id);
@@ -48,20 +47,20 @@ export async function GET() {
       },
     },
     'x-pricing-tiers': DOCKET_PRICING_TIERS,
-    'x-public-jobs': notices.map(n => ({ noticeSlug: n.slug, jobUrl: `${origin}${getSendJobByNoticeSlug(n.slug) ? `/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `/notices/${n.slug}`}`, fields: n.fields })),
+    'x-public-jobs': notices.map(n => ({ noticeSlug: n.slug, ...jobs.get(n.slug), jobUrl: `${origin}${getSendJobByNoticeSlug(n.slug) ? `/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `/notices/${n.slug}`}`, fields: n.fields })),
     servers: [{ url: origin, description: 'Configured public environment' }],
     paths: {
       '/api/docket/stage': {
         post: {
           summary: 'Stage a document-preparation request',
           description:
-            'Allows an agent to pre-populate request fields and return a review URL for a human. Directory matches are suggestions; the user must confirm the recipient and any required submission channel. Staging does not send or file a notice. Open the private review URL in the same browser or share privately with the customer. The durable save returns provisional draft text and base cents, never a locked total or signature/payment/CASS authority. Correct 400 inputs; recheck 403 availability; retry 503 storage or policy outages. Failed saves return no usable link.',
+            'Consult x-public-jobs for requiredLocationFields and allowedLocationValues. Ask the customer for those declarations before collecting other personal details. Allows an agent to pre-populate request fields and return a review URL for a human. Directory matches are suggestions; the user must confirm the recipient and any required submission channel. Staging does not send or file a notice. Open the private review URL in the same browser or share privately with the customer. The durable save returns provisional draft text and base cents, never a locked total or signature/payment/CASS authority. Correct 400 inputs; recheck 403 availability; retry 503 storage or policy outages. Failed saves return no usable link.',
           operationId: 'stageNoticeDraft',
           requestBody: {
             required: true,
             content: {
               'application/json': {
-                example: STAGE_EXAMPLE,
+                example: stageExample,
                 schema: {
                   $ref: '#/components/schemas/StageDraftRequest',
                 },
@@ -112,9 +111,10 @@ export async function GET() {
         get: {
           summary: 'Retrieve a staged notice draft by ID',
           description:
-            'Retrieves private bearer-token draft data within seven days. Responses are no-store. Do not log or publicly share links or contents. Returns 404 when missing or expired and 403 when current policy blocks restoration.',
+            'Retrieves private bearer-token draft data within seven days. Responses are no-store. Do not log or publicly share links or contents. Supply missing declarations only when requested. Never replace saved declarations. A conflict requires a new draft and leaves the original link and expiry intact.',
           operationId: 'getStagedDraft',
           parameters: [
+            ...Object.entries(LOCATION_PROPERTIES).map(([name, schema]) => ({ name, in: 'query', schema })),
             {
               name: 'stageId',
               in: 'path',
@@ -127,6 +127,10 @@ export async function GET() {
             },
           ],
           responses: {
+            '403': { description: 'Unavailable or missing location declarations. Check details.requiredFields.' },
+            '409': { description: 'Saved locations conflict. Start a new draft.' },
+            '410': { description: 'Review link expired. Start a new draft.' },
+            '503': { description: 'Storage or policy temporarily unavailable. Retry.' },
             '200': {
               description: 'Staged draft record retrieved successfully',
               content: {
@@ -138,7 +142,7 @@ export async function GET() {
               },
             },
             '404': {
-              description: 'Draft not found or expired after 7 days',
+              description: 'Draft not found',
               content: {
                 'application/json': {
                   schema: {
@@ -239,13 +243,10 @@ export async function GET() {
             },
             noticeSlug: {
               type: 'string',
-              example: 'product-complaint-refund-request',
             },
             reviewUrl: {
               type: 'string',
               format: 'uri',
-              example:
-                'https://docketstamp.com/notices/product-complaint-refund-request?stage=DS-STAGE-84A19F',
             },
             missingRequiredFields: {
               type: 'array',

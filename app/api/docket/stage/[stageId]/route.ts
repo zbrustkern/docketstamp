@@ -33,6 +33,14 @@ export async function GET(
       );
     }
 
+    for (const key of ['consumerResidenceState', 'propertyState']) {
+      if (req.nextUrl.searchParams.getAll(key).length > 1) {
+        return NextResponse.json(
+          { error: 'Supply a single state for each location.', code: 'INVALID_LOCATION', details: { requiredFields: [key] } },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+    }
     const result = await retrieveStagedDraft(stageId, {
       consumerResidenceState: req.nextUrl.searchParams.get('consumerResidenceState') || undefined,
       propertyState: req.nextUrl.searchParams.get('propertyState') || undefined,
@@ -52,8 +60,8 @@ export async function GET(
   } catch (err: any) {
     console.error('Stage retrieval failed.');
     return NextResponse.json(
-      { error: 'We couldn’t retrieve this draft. Please try again.', code: 'INTERNAL_ERROR' },
-      { status: 500, headers: CORS_HEADERS }
+      { error: 'We couldn’t retrieve this draft. Please try again.', code: 'AVAILABILITY_UNAVAILABLE' },
+      { status: 503, headers: CORS_HEADERS }
     );
   }
 }

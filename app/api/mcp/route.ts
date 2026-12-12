@@ -3,16 +3,15 @@ import { getAllNotices, DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { searchVerifiedRecipients } from '@/src/lib/docket/data/verified-recipients';
 import { createStagedDraft, previewStagedDraft, projectStageResponse } from '../docket/stage/stage-store';
 import { getPublicTemplateAvailability } from '@/lib/template-policy-store';
-import { isPublicTemplateEligible } from '@/src/lib/docket/template-policy';
 import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
 import { publicOrigin } from '@/src/lib/docket/public-origin';
-import { STAGE_INPUT_SCHEMA } from '@/src/lib/docket/agent-contract';
+import { publicAgentCatalog, STAGE_INPUT_SCHEMA } from '@/src/lib/docket/agent-contract';
 
 export const dynamic = 'force-dynamic';
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Accept, MCP-Protocol-Version', 'Access-Control-Expose-Headers': 'MCP-Protocol-Version', 'X-Robots-Tag': 'noindex, nofollow' };
 const MCP_TOOLS = [
-  { name: 'list_docket_notices', description: 'Current public templates, canonical job URLs, field names, machine option values and labels, and mailing prices. Recheck eligibility before staging.', inputSchema: { type: 'object', properties: { category: { type: 'string', enum: ['tenant', 'credit_debt', 'cancellation', 'consumer_rights'] } } }, annotations: { readOnlyHint: true } },
+  { name: 'list_docket_notices', description: 'Current public templates, canonical job URLs, field names, requiredLocationFields in fieldValues, allowedLocationValues, machine option values and labels, and mailing prices. Recheck eligibility before staging.', inputSchema: { type: 'object', properties: { category: { type: 'string', enum: ['tenant', 'credit_debt', 'cancellation', 'consumer_rights'] } } }, annotations: { readOnlyHint: true } },
   { name: 'search_verified_recipients', description: 'Recipient directory suggestions; confirm the recipient and any required submission channel.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, category: { type: 'string' } } }, annotations: { readOnlyHint: true } },
   { name: 'preview_docket_notice', description: 'Render deterministic draft text, missing fields and a draft quote without persistence. Does not adopt a signature, pay or mail.', inputSchema: STAGE_INPUT_SCHEMA, annotations: { readOnlyHint: true } },
   { name: 'stage_certified_notice', description: 'Save supported draft facts for seven days and return the same preview plus a private bearer review link. Open it in the same browser or share privately with the customer. Review, explicit signature adoption and payment remain required; staging does not mail a letter.', inputSchema: STAGE_INPUT_SCHEMA, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false } },
@@ -65,12 +64,13 @@ export async function POST(req: NextRequest) {
   try {
     if (params.name === 'list_docket_notices') {
       const availability = await getPublicTemplateAvailability();
-      const eligible = new Set(availability.templates.filter(isPublicTemplateEligible).map(e => e.slug));
-      return content(getAllNotices().filter(n => eligible.has(n.slug) && (!args.category || n.category === args.category)).map(n => ({ slug: n.slug, title: n.title, shortDescription: n.shortDescription, category: n.category, documentHeaderTitle: n.documentHeaderTitle, recommendedTier: n.recommendedTier, pricingTiers: DOCKET_PRICING_TIERS, recipientMode: n.recipientMode, fields: n.fields, jobUrl: getSendJobByNoticeSlug(n.slug) ? `${publicOrigin()}/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `${publicOrigin()}/notices/${n.slug}`, workspaceUrl: `${publicOrigin()}/notices/${n.slug}` })));
+      const { jobs } = publicAgentCatalog(availability);
+      return content(getAllNotices().filter(n => jobs.has(n.slug) && (!args.category || n.category === args.category)).map(n => ({ slug: n.slug, ...jobs.get(n.slug), title: n.title, shortDescription: n.shortDescription, category: n.category, documentHeaderTitle: n.documentHeaderTitle, recommendedTier: n.recommendedTier, pricingTiers: DOCKET_PRICING_TIERS, recipientMode: n.recipientMode, fields: n.fields, jobUrl: getSendJobByNoticeSlug(n.slug) ? `${publicOrigin()}/send/${getSendJobByNoticeSlug(n.slug)!.jobSlug}` : `${publicOrigin()}/notices/${n.slug}`, workspaceUrl: `${publicOrigin()}/notices/${n.slug}` })));
     }
     if (params.name === 'search_verified_recipients') {
       if ((args.query !== undefined && typeof args.query !== 'string') || (args.category !== undefined && typeof args.category !== 'string')) return error(id, -32602, 'Search inputs must be text.');
-      return content(searchVerifiedRecipients(args.query, args.category));
+      const { recipientAvailable } = publicAgentCatalog(await getPublicTemplateAvailability());
+      return content(searchVerifiedRecipients(args.query, args.category).filter(recipientAvailable));
     }
     if (params.name === 'preview_docket_notice' || params.name === 'stage_certified_notice') {
       const prepared = params.name === 'preview_docket_notice' ? await previewStagedDraft(args) : await createStagedDraft(args);

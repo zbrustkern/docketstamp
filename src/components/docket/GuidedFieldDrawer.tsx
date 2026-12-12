@@ -35,7 +35,7 @@ import { getChooserLetterBySlug, getVerifiedRecipientById, isRecipientCompatible
 import { DraftValidationResult } from '@/lib/docket/draft-recovery';
 import { parseCurrencyToCents } from '@/lib/docket/input-validation';
 import { PostalAddressFields } from './PostalAddressFields';
-import type { AddressPart, PostalCodeLookup } from './address-intake';
+import type { PostalCodeLookup } from './address-intake';
 
 function formatCurrencyOnBlur(value: string): string {
   const cents = parseCurrencyToCents(value);
@@ -63,6 +63,7 @@ export interface GuidedFieldDrawerProps {
   onReviewLetter: () => void;
   onCompleteDrawer: () => void;
   onResetDraft: () => void;
+  showResidence?: boolean;
   postalCodeLookup?: PostalCodeLookup;
   addressReview?: Partial<Record<'sender' | 'recipient', {
     status: 'idle' | 'checking' | 'verified' | 'suggestion' | 'error';
@@ -92,6 +93,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
   onReviewLetter,
   onCompleteDrawer,
   onResetDraft,
+  showResidence,
   postalCodeLookup,
   addressReview,
   addressEvidence,
@@ -251,22 +253,6 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
     onRecommendTier?.(recipient.recommendedTier);
   };
 
-  // Handle state change for statutory security deposit
-  const handleStateChange = (stateCode: string) => {
-    onChange('propertyState', stateCode);
-    if (!notice.usesStateStatuteLookup) {
-      // Preserve the property location without showing or storing a derived legal deadline.
-      onChange('statuteCitation', '');
-      onChange('statuteDeadline', '');
-      return;
-    }
-    const statute = getStateStatute(stateCode);
-    if (statute) {
-      onChange('statuteCitation', statute.statuteCitation);
-      onChange('statuteDeadline', statute.returnDeadlineLabel);
-    }
-  };
-
   const handlePrimaryActionClick = () => {
     if (!validation.isValid) {
       setShowAllErrors(true);
@@ -419,6 +405,20 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
 
       {/* Drawer Scrollable Body */}
       <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-4 scroll-pb-32 p-4 sm:p-6 space-y-8 pb-32">
+        {showResidence && userValues.consumerResidenceState && (
+          <details className="border-b border-slate-700 pb-2 text-sm">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2">
+              Residence · {STATE_STATUTES[userValues.consumerResidenceState]?.stateName}
+              <span className="text-sky-300 underline underline-offset-4">Change</span>
+            </summary>
+            <label htmlFor={`${id}-residence`} className="text-xs">State where you live</label>
+            <select id={`${id}-residence`} name="consumerResidenceState" autoComplete="off"
+              value={userValues.consumerResidenceState} onChange={event => onChange('consumerResidenceState', event.target.value)}
+              className="mt-1 min-h-11 w-full rounded border border-slate-600 bg-slate-800 px-3 text-base">
+              {Object.values(STATE_STATUTES).map(state => <option key={state.stateCode} value={state.stateCode}>{state.stateName}</option>)}
+            </select>
+          </details>
+        )}
         {isTenantNotice && propertyAddressField && (
           <section className="space-y-4" data-testid="rental-property-section">
             <div className="border-b border-slate-800 pb-2">
@@ -428,6 +428,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
               </h3>
               <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
                 Enter the rental location for this notice. It is separate from your sender mailing address and the recipient&apos;s delivery destination.
+                {showResidence && userValues.propertyState && ' The rental state is already filled in.'}
               </p>
             </div>
             <PostalAddressFields
@@ -442,10 +443,6 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
               errorFor={addressErrorFor}
               postalCodeLookup={postalCodeLookup}
               onChange={onChange}
-              onPartChange={(part: AddressPart, key, value) => {
-                if (part === 'state') handleStateChange(value);
-                else onChange(key, value);
-              }}
             />
             {propertyStateField && userValues[propertyStateField.key] && (
               <div className="bg-slate-950/60 border border-slate-700 p-2.5 rounded text-[11px] text-slate-300 space-y-1">
@@ -657,72 +654,6 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
           </div>
 
           {detailFields.map((field) => {
-            if (field.inputType === 'state_select' && notice.usesStateStatuteLookup) {
-              const fieldError =
-                showAllErrors || touchedFields.has(field.key)
-                  ? validation.fieldErrors[field.key]
-                  : undefined;
-
-              return (
-                <div
-                  key={field.key}
-                  data-field-key={field.key}
-                  className="space-y-1.5 p-3 rounded-md bg-slate-950/40 border border-slate-800/70"
-                >
-                  <div className="flex flex-wrap gap-2 justify-between items-center">
-                    <label htmlFor={`${id}-${field.key}`} className="text-xs font-bold text-slate-200">
-                      {field.label} (required)
-                    </label>
-                    <span className="text-[10px] font-mono bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
-                      [ {field.docusignTagLabel} ]
-                    </span>
-                  </div>
-                  <select
-                    id={`${id}-${field.key}`}
-                    name={field.key}
-                    required
-                    autoComplete="off"
-                    aria-invalid={Boolean(fieldError)}
-                    aria-describedby={fieldError ? `${id}-${field.key}-error` : undefined}
-                    data-field-key={field.key}
-                    value={userValues[field.key] || ''}
-                    onChange={(e) => handleStateChange(e.target.value)}
-                    onFocus={() => onFieldFocus(field.key)}
-                    onBlur={() => markTouched(field.key)}
-                    ref={(el) => { inputRefs.current[field.key] = el; }}
-                    className={`min-h-11 min-w-0 scroll-mt-32 w-full bg-slate-800 border rounded px-3 py-2 text-base text-white focus:outline-none focus:ring-2 focus:ring-sky-500 ${
-                      fieldError ? 'border-rose-500 ring-1 ring-rose-500/50' : 'border-slate-700'
-                    }`}
-                  >
-                    <option value="">-- Select Property State --</option>
-                    {Object.values(STATE_STATUTES).map((st) => (
-                      <option key={st.stateCode} value={st.stateCode}>
-                        {notice.usesStateStatuteLookup ? `${st.stateName} (${st.returnDeadlineLabel})` : st.stateName}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldError && (
-                    <p id={`${id}-${field.key}-error`} role="alert" className="text-[11px] text-rose-400 font-sans mt-1">
-                      {fieldError}
-                    </p>
-                  )}
-                  {userValues[field.key] && notice.usesStateStatuteLookup && (
-                    <div className="bg-sky-950/50 border border-sky-800 p-2.5 rounded text-[11px] text-sky-300 space-y-1 font-mono">
-                      <div>
-                        <strong>CITATION:</strong> {getStateStatute(userValues[field.key])?.statuteCitation}
-                      </div>
-                      <div>
-                        <strong>DEADLINE:</strong> {getStateStatute(userValues[field.key])?.returnDeadlineLabel}
-                      </div>
-                      <div className="text-[10px] text-slate-400 font-sans">
-                        {getStateStatute(userValues[field.key])?.statutoryNuance}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            }
-
             return (
               <FieldInputRow
                 key={field.key}

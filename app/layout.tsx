@@ -14,7 +14,7 @@ const inter = Inter({
 });
 
 const merriweather = Merriweather({
-  weight: ["300", "400", "700"],
+  weight: "variable",
   subsets: ["latin"],
   variable: "--font-merriweather",
   display: "swap",

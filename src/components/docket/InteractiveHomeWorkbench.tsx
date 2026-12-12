@@ -1,5 +1,5 @@
 'use client';
-import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
+import { evaluateTemplateAvailability, getPubliclyEligibleSlugs, type PublicAvailabilityResponse, type PublicTemplateAvailability } from '@/src/lib/docket/template-policy';
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -23,31 +23,6 @@ export interface InteractiveHomeWorkbenchProps {
   initialAvailability?: PublicAvailabilityResponse | null;
 }
 
-/**
- * Isolated representative sample preview values for unselected initial state.
- * These values never enter real user drafts, never hydrate workspace, and never lock or dispatch.
- */
-const SAMPLE_PREVIEW_VALUES: Record<string, string> = {
-  senderFullName: 'Jordan Taylor',
-  senderAddressLine1: '410 Broadway, Apt 4B',
-  senderCity: 'Santa Monica',
-  senderState: 'CA',
-  senderZip: '90401',
-  recipientFormalName: 'Oakridge Property Management LLC',
-  recipientAddressLine1: '100 Wilshire Blvd, Suite 800',
-  recipientCity: 'Santa Monica',
-  recipientState: 'CA',
-  recipientZip: '90401',
-  depositAmount: '$1,500.00',
-  amountReceivedToDate: '$400.00',
-  balanceRequested: '$1,100.00',
-  basisForRequest: 'My records show a $1,500 deposit and a $400 refund.',
-  responseDays: '10 business days',
-  vacatedPremisesAddress: '1420 Ocean Ave, Apt 4B, Santa Monica, CA 90401',
-  moveOutDate: 'September 30, 2026',
-  propertyState: 'CA',
-};
-
 export function InteractiveHomeWorkbench(props: InteractiveHomeWorkbenchProps) {
   const availability = useTemplateAvailability(props.initialAvailability);
   const availableSlugs = useMemo(() => getPubliclyEligibleSlugs(availability.data), [availability.data]);
@@ -58,16 +33,17 @@ export function InteractiveHomeWorkbench(props: InteractiveHomeWorkbenchProps) {
       {!availability.loading && <button type="button" onClick={availability.refresh} className="mt-4 rounded-lg bg-sky-700 px-4 py-2">Check again</button>}
     </section>;
   }
-  return <AvailableHomeWorkbench initialSlug={availableSlugs.includes(props.initialSlug || '') ? props.initialSlug : undefined} availableSlugs={availableSlugs} />;
+  return <AvailableHomeWorkbench initialSlug={availableSlugs.includes(props.initialSlug || '') ? props.initialSlug : undefined} availableSlugs={availableSlugs} templates={availability.data?.templates ?? []} />;
 }
 
 function AvailableHomeWorkbench({
-  initialSlug, availableSlugs,
-}: InteractiveHomeWorkbenchProps & { availableSlugs: string[] }) {
+  initialSlug, availableSlugs, templates,
+}: InteractiveHomeWorkbenchProps & { availableSlugs: string[]; templates: PublicTemplateAvailability[] }) {
   const router = useRouter();
 
   // Selection state received from HomeLetterChooser
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(initialSlug || null);
+  const [selectionSlug, setSelectedSlug] = useState<string | null>(initialSlug || null);
+  const selectedSlug = selectionSlug && availableSlugs.includes(selectionSlug) ? selectionSlug : null;
   const [selectedRecipientId, setSelectedRecipientId] = useState<string | null>(null);
 
   // Mobile expandable preview state
@@ -133,7 +109,11 @@ function AvailableHomeWorkbench({
    */
   const effectivePreviewValues = useMemo(() => {
     if (!selectedSlug) {
-      return activeNotice.slug === 'security-deposit-accounting-request' ? SAMPLE_PREVIEW_VALUES : {};
+      // Use the same fictional Texas rental as the deposit job. A stricter
+      // local policy may allow the letter while excluding this example.
+      const sample = getSendJobByNoticeSlug(activeNotice.slug)?.sampleValues;
+      const entry = templates.find(item => item.slug === activeNotice.slug);
+      return entry && sample && evaluateTemplateAvailability(entry, sample).allowed ? sample : {};
     }
 
     const values: Record<string, string> = {};
@@ -150,7 +130,7 @@ function AvailableHomeWorkbench({
       values.bureauEntityId = selectedRecipient.id;
     }
     return values;
-  }, [selectedSlug, selectedRecipient, activeNotice.slug]);
+  }, [selectedSlug, selectedRecipient, activeNotice.slug, templates]);
 
   // Interpolated AST document for LivePaperSheet
   const interpolatedDoc = useMemo(() => {
@@ -218,7 +198,7 @@ function AvailableHomeWorkbench({
           Make it formal. We’ll print and mail it.
         </h1>
         <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
-          Demand your deposit back, dispute an error, or send a cancellation notice. Prepare and review your letter, then send it by USPS. Certified Mail available.
+          Choose a letter, review the wording, and send it by USPS. Certified Mail available.
         </p>
       </div>
 
@@ -232,6 +212,7 @@ function AvailableHomeWorkbench({
           <HomeLetterChooser
             initialSlug={initialSlug}
             availableSlugs={availableSlugs}
+            templates={templates}
             onSelectionChange={handleSelectionChange}
           />
 

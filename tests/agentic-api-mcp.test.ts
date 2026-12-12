@@ -26,6 +26,7 @@ describe('Task 1: Staged Draft API (/api/docket/stage)', () => {
           zip: '94105',
         },
         fieldValues: {
+          consumerResidenceState: 'DC',
           productOrServiceName: 'Withings Body Smart Scale',
           accountOrSerialIdentifier: 'SN-00998877',
           purchaseDate: '2025-06-15',
@@ -71,7 +72,7 @@ describe('Task 1: Staged Draft API (/api/docket/stage)', () => {
     assert.equal(draft.fieldValues.productOrServiceName, 'Withings Body Smart Scale');
   });
 
-  it('returns 404 for an unknown or expired stageId', async () => {
+  it('returns 404 for an unknown stageId', async () => {
     const req = new NextRequest('http://localhost:3000/api/docket/stage/DS-STAGE-NONEXIST');
     const res = await stageGet(req, { params: Promise.resolve({ stageId: 'DS-STAGE-NONEXIST' }) });
 
@@ -225,7 +226,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
     assert.ok(data.result.content[0].text);
 
     const notices = JSON.parse(data.result.content[0].text);
-    assert.equal(notices.length, 9);
+    assert.equal(notices.length, 8);
     const slugs = notices.map((n: any) => n.slug);
     assert.ok(slugs.includes('tenant-notice-of-intent-to-vacate'));
     assert.ok(slugs.includes('product-complaint-refund-request'));
@@ -278,6 +279,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
               zip: '98101',
             },
             fieldValues: {
+              consumerResidenceState: 'DC',
               productOrPlatformName: 'Roku Streaming Stick 4K',
               accountIdentifier: 'john.citizen@example.com',
             },
@@ -328,7 +330,7 @@ describe('Task 2: Remote MCP Endpoint (/api/mcp)', () => {
 });
 
 describe('Task 3: Discovery Manifests (/llms.txt and /.well-known/openapi.json)', () => {
-  it('returns text/plain for /llms.txt with all 9 cartridges and verified recipients', async () => {
+  it('returns text/plain for /llms.txt with eight available templates and verified recipients', async () => {
     const res = await llmsTxtGet();
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-type')?.includes('text/plain'));
@@ -359,13 +361,13 @@ describe('Task 3: Discovery Manifests (/llms.txt and /.well-known/openapi.json)'
     assert.ok(spec.paths['/api/mcp']);
 
     const noticeEnum = spec.components.schemas.NoticeSlug.enum;
-    assert.equal(noticeEnum.length, 9);
+    assert.equal(noticeEnum.length, 8);
     assert.ok(noticeEnum.includes('product-complaint-refund-request'));
     assert.ok(noticeEnum.includes('arbitration-opt-out-procedure-request'));
     assert.ok(noticeEnum.includes('personal-data-deletion-request'));
 
     const recipientEnum = spec.components.schemas.VerifiedRecipientId.enum;
     assert.ok(recipientEnum.includes('leg_wth'));
-    assert.ok(recipientEnum.includes('cra_eqf'));
+    assert.ok(!recipientEnum.includes('cra_eqf'));
   });
 });

@@ -33,7 +33,7 @@ const userValues = {
   recipientCity: 'Carmel',
   recipientState: 'IN',
   recipientZip: '46032',
-  propertyState: 'IN',
+  consumerResidenceState: 'IL', propertyState: 'IN',
   vacatedPremisesAddress: '77 Lake Street, Unit 5, Chicago, IL 60601',
   moveOutDate: '2026-09-01',
   depositAmount: '$1,500.00',
@@ -76,7 +76,7 @@ test('locks exact Lob HTML with server-generated SHA-256 and adoption evidence',
   assert.ok(order?.documentHtml);
   assert.equal(Number.isInteger(order?.templatePolicyRevision), true);
   assert.match(order?.templateContentDigest || '', /^[a-f0-9]{64}$/);
-  assert.deepEqual(order?.policyNexus, { propertyState: 'IN' });
+  assert.deepEqual(order?.policyNexus, { consumerResidenceState: 'IL', propertyState: 'IN' });
   assert.equal(Number.isFinite(Date.parse(order?.policyDecisionAt || '')), true);
   assert.ok(order.documentIntegrityEvidence);
   const evidence = order.documentIntegrityEvidence;

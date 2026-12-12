@@ -1,3 +1,4 @@
+import { seedHistoricalUnrestrictedPolicyForTests } from './helpers/historical-policy';
 import { withVerifiedLockFixture } from './helpers/verified-lock-fixture';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,7 +45,7 @@ describe('Docket lock route input boundary', () => {
           userValues: {
             senderFullName: 'Taylor Morgan',
             recipientFormalName: 'Example Property Group',
-            propertyState: 'IN',
+            consumerResidenceState: 'IL', propertyState: 'IN',
             vacatedPremisesAddress: '88 Rental Lane',
             rentalPropertyAddressLine2: 'Unit 2',
             rentalPropertyCity: 'Carmel',
@@ -128,6 +129,8 @@ describe('Docket lock route input boundary', () => {
         import('../app/api/docket/lock-and-intent/route'),
         import('../lib/firebase-admin'),
       ]);
+      // This historical credit request must reach the physical fit check.
+      await seedHistoricalUnrestrictedPolicyForTests();
       const userValues = {
         senderFullName: 'Alexandria Maximilian Customer Name',
         recipientFormalName: 'Example Institutional Recipient Office',

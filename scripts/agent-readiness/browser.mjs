@@ -15,6 +15,15 @@ export const JOBS = [
   ['arbitration-opt-out-letter', 'arbitration-opt-out-procedure-request'],
   ['data-deletion-request-letter', 'personal-data-deletion-request'],
 ];
+// Independent oracle for hosted checks, including policies stricter than the launch rules.
+const states = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ');
+export function expectedListing(entry) {
+  const hasLocation = rules => Array.isArray(rules) && rules.length > 0 && states.some(code =>
+    rules.every(rule => rule.mode === 'all' || (rule.mode === 'allowlist' && rule.states.includes(code))
+      || (rule.mode === 'blocklist' && !rule.states.includes(code))));
+  return entry.available === true && hasLocation(entry.residenceRules)
+    && (entry.category !== 'tenant' || hasLocation(entry.propertyRules));
+}
 const TIERS = { first_class: 1295, certified: 1995, certified_return_receipt: 2795 };
 const assertionErrors = new WeakSet();
 const FAILURE_CODES = new Map([
@@ -157,7 +166,7 @@ async function htmlChecks(browser, opts, report) {
   const policy = await policyResponse.json();
   assert(Array.isArray(policy.templates), 'Invalid policy response');
   report.policyRevision = revision(policy.revision);
-  const allowed = slug => { const p = policy.templates.find(t => t.slug === slug); assert(p, 'Missing policy template'); return p.available && !p.requiresResidence && !p.requiresProperty; };
+  const allowed = slug => { const p = policy.templates.find(t => t.slug === slug); assert(p, 'Missing policy template'); return expectedListing(p); };
   const sitemap = await (await context.request.get(`${opts.base}/sitemap.xml`)).text();
   const robots = await (await context.request.get(`${opts.base}/robots.txt`)).text();
   assert(/User-agent:/i.test(robots), 'Missing robot rules');
@@ -167,7 +176,10 @@ async function htmlChecks(browser, opts, report) {
     for (const path of ['/admin', '/api/admin', '/api/cron', '/order/test', '/docket', '/account', '/measurement', '/api/docket/stage', '/api/docket/attempts', '/notices/test?stage=x', '/notices/test?tier=certified&field.senderFullName=x']) assert(!robotsAllowed(robots, agent, path), 'Private crawler path allowed');
     if (production) for (const path of ['/', '/letters', '/companies', '/llms.txt']) assert(robotsAllowed(robots, agent, path), 'Public crawler path blocked');
   }
-  for (const [, slug] of JOBS) assert(sitemap.includes(`/notices/${slug}`) === Boolean(allowed(slug)), 'Sitemap eligibility divergence');
+  for (const [job, slug] of JOBS) {
+    const visible = allowed(slug);
+    assert(sitemap.includes(`/notices/${slug}`) === visible && sitemap.includes(`/send/${job}`) === visible, 'Sitemap eligibility divergence');
+  }
   const paths = ['/', '/letters', '/companies', ...JOBS.map(([p]) => `/send/${p}`), ...[JOBS[0], JOBS[3], JOBS[7]].map(([, s]) => `/notices/${s}`)];
   for (const path of paths) {
     const page = await context.newPage(); const start = performance.now(); let step = 'navigation', httpStatus = null;
@@ -202,6 +214,7 @@ async function htmlChecks(browser, opts, report) {
         }
       }
       const elapsedMs = performance.now() - start; assert(elapsedMs < 10000, 'HTML transition reached 10 seconds');
+      await page.waitForLoadState('load', { timeout: 5000 });
       for (const width of [320, 390, 1280]) { await page.setViewportSize({ width, height: 900 }); assert(!(await inspectDOM(page)).overflow, 'JS-disabled horizontal overflow'); }
       report.checks.push({ check: 'html', path, outcome: 'pass', elapsedMs, ...diagnostic(null, { route: path, step, httpStatus, durationMs: elapsedMs, build: report.build, policyRevision: report.policyRevision }) });
     } catch (error) { report.checks.push({ check: 'html', outcome: 'fail', ...diagnostic(error, { route: path, step, httpStatus, durationMs: performance.now() - start, build: report.build, policyRevision: report.policyRevision }) }); }

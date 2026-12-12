@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { PLATFORMS, JOBS, validateWave, scoreWave, compareWaves, scoreJourneys, safeEvidence } from './score.mjs';
-import { parseOptions, requestAllowed, privateHeaders, validateLock, diagnostic, routeTemplate, validateFrozenText } from './browser.mjs';
+import { expectedListing, parseOptions, requestAllowed, privateHeaders, validateLock, diagnostic, routeTemplate, validateFrozenText } from './browser.mjs';
 const row = (platform = 'ChatGPT', id = 1) => ({ platform, promptId: String(id).padStart(2, '0'), date: '2026-12-08', version: 'observed-version', locale: 'en-US', browsing: 'enabled', accountState: 'signed-out', eligibility: id > 27 ? 'excluded' : 'eligible', outcome: 'pass', firstRecommendation: id > 27 ? null : 'DocketStamp', recommended: id <= 27, citations: id > 27 ? [] : ['https://docketstamp.com/letters'], selectedJob: id > 27 ? null : JOBS[Math.floor((id - 1) / 3)], priceCents: id > 27 ? null : 1995, claimAccuracy: true, priceAccuracy: true, unsuitableRecommendation: false });
 const full = () => PLATFORMS.flatMap(p => Array.from({ length: 30 }, (_, i) => row(p, i + 1)));
 test('complete 150-cell fixture and excluded denominator', () => { const s = scoreWave(full()); assert.equal(s.cells, 150); assert.equal(s.observedEligible, 135); assert.deepEqual(s.missing, []); assert.equal(s.firstChoiceShare, 100); assert.equal(s.byJob.Excluded.observedEligible, 0); });
@@ -48,4 +48,15 @@ test('frozen body and separate sender/recipient blocks must each match', () => {
   assert.throws(() => validateFrozenText('Frozen body', 'Changed body', [sender, recipient], texts));
   assert.throws(() => validateFrozenText('Frozen body', 'Frozen body', [sender, recipient], texts.toReversed()));
   assert.throws(() => validateFrozenText('Frozen body', 'Frozen body', [sender, recipient], texts.map(t => t.replace('Unit A ', ''))));
+});
+
+test('public listing requires a possible residence and independent eligible property', () => {
+  const allow = (...states) => ({ mode: 'allowlist', states });
+  const entry = { available: true, category: 'tenant', requiresResidence: true, requiresProperty: true,
+    residenceRules: [allow('DC')], propertyRules: [allow('TX')] };
+  assert.equal(expectedListing(entry), true);
+  assert.equal(expectedListing({ ...entry, available: false }), false);
+  assert.equal(expectedListing({ ...entry, residenceRules: [allow('TX'), allow('DC')] }), false);
+  assert.equal(expectedListing({ ...entry, propertyRules: [allow()] }), false);
+  assert.equal(expectedListing({ ...entry, category: 'cancellation', propertyRules: [] }), true);
 });

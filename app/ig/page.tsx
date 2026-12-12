@@ -8,6 +8,7 @@ import { publicShareMetadata, HOME_SHARE_TITLE, HOME_SHARE_DESCRIPTION } from '@
 import { allowedPaths, buttons, readHub } from '@/lib/social/ig-hub';
 import { igEnabled } from '@/lib/social/ig-enabled';
 import IgCapture from './IgCapture';
+import { CoverageNotice } from '@/src/components/docket/GeographicAvailability';
 
 export const dynamic = 'force-dynamic';
 export const metadata = {
@@ -50,6 +51,7 @@ export default async function InstagramHub() {
               </a>;
             })}
           </nav>
+          <CoverageNotice templates={policy?.templates ?? []} className="mt-4 text-sm leading-relaxed text-slate-300" />
         </div>
       </header>
       {tiles.length>0 && <section className="mx-auto max-w-lg px-5 pt-7" aria-labelledby="posts">

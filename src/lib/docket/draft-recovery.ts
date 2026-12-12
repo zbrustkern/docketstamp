@@ -59,6 +59,8 @@ export interface DraftValidationResult {
 }
 
 export interface StoredNoticeDraft {
+  // Local continuity only. Never persist a review bearer or restore authority.
+  savedLink?: { consumerResidenceState?: string; propertyState?: string; expiresAt: string };
   slug: string;
   userValues: Record<string, string>;
   selectedRecipientId?: string | null;
@@ -492,6 +494,7 @@ function getDraftSlugCandidates(slug: string): { canonicalSlug: string; slugs: s
 export function saveNoticeDraft(
   slug: string,
   draft: {
+    savedLink?: StoredNoticeDraft['savedLink'];
     userValues: Record<string, string>;
     selectedRecipientId?: string | null;
     selectedTier?: MailTierId;
@@ -507,6 +510,11 @@ export function saveNoticeDraft(
     const { canonicalSlug } = getDraftSlugCandidates(slug);
     const payload: StoredNoticeDraft = {
       slug: canonicalSlug,
+      savedLink: draft.savedLink && {
+        consumerResidenceState: draft.savedLink.consumerResidenceState,
+        propertyState: draft.savedLink.propertyState,
+        expiresAt: draft.savedLink.expiresAt,
+      },
       userValues: draft.userValues,
       selectedRecipientId: draft.selectedRecipientId || null,
       selectedTier: draft.selectedTier,

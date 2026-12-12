@@ -26,6 +26,8 @@ import {
 } from '@/lib/docket/chooser-routing';
 import { VerifiedRecipientEntry } from '@/lib/docket/types';
 import { trackFunnelEvent } from '@/lib/telemetry';
+import type { PublicTemplateAvailability } from '@/src/lib/docket/template-policy';
+import { CoverageNotice } from './GeographicAvailability';
 
 export interface HomeLetterChooserProps {
   onSelectionChange?: (selection: {
@@ -37,6 +39,7 @@ export interface HomeLetterChooserProps {
   initialSlug?: string | null;
   initialRecipientId?: string | null;
   availableSlugs: string[];
+  templates: PublicTemplateAvailability[];
 }
 
 export function HomeLetterChooser({
@@ -45,6 +48,7 @@ export function HomeLetterChooser({
   initialSlug = null,
   initialRecipientId = null,
   availableSlugs,
+  templates,
 }: HomeLetterChooserProps) {
   const router = useRouter();
   const availableSlugSet = useMemo(() => new Set(availableSlugs), [availableSlugs]);
@@ -62,12 +66,10 @@ export function HomeLetterChooser({
       const customEvent = event as CustomEvent<{ slug?: string; recipientId?: string }>;
       if (customEvent.detail) {
         const { slug, recipientId } = customEvent.detail;
-        if (slug && availableSlugSet.has(slug)) {
-          setSelectedSlug(slug);
-        }
-        if (recipientId) {
-          setSelectedRecipientId(recipientId);
-        }
+        if (!slug || !availableSlugSet.has(slug)) return;
+        setSelectedSlug(slug);
+        setSelectedRecipientId(recipientId && resolveRecipientCompatibility(recipientId, slug).isCompatible ? recipientId : null);
+        setPendingHardwareRecipient(null);
       }
     };
     window.addEventListener('docketstamp:select-notice', handleSelectNoticeEvent);
@@ -83,11 +85,19 @@ export function HomeLetterChooser({
     }
   }, [initialSlug, availableSlugSet]);
 
-  useEffect(() => { if (selectedSlug && !availableSlugSet.has(selectedSlug)) setSelectedSlug(null); }, [availableSlugSet, selectedSlug]);
-
   // Purpose disambiguation state (for tech_hardware_legal recipients like Sonos)
   const [pendingHardwareRecipient, setPendingHardwareRecipient] =
     useState<VerifiedRecipientEntry | null>(null);
+
+  useEffect(() => {
+    const lostHardwareChoices = pendingHardwareRecipient &&
+      !HARDWARE_OEM_PURPOSE_OPTIONS.some(purpose => availableSlugSet.has(purpose.slug));
+    if (lostHardwareChoices || (selectedSlug && !availableSlugSet.has(selectedSlug))) {
+      setSelectedSlug(null);
+      setSelectedRecipientId(null);
+      setPendingHardwareRecipient(null);
+    }
+  }, [availableSlugSet, selectedSlug, pendingHardwareRecipient]);
 
   // Polite cleared notice when an incompatible letter is chosen
   const [clearedNotice, setClearedNotice] = useState<string | null>(null);
@@ -120,7 +130,7 @@ export function HomeLetterChooser({
   );
 
   const selectedLetter = useMemo(
-    () => CHOOSER_LETTERS.find((l) => l.slug === selectedSlug) || null,
+    () => CHOOSER_LETTERS.find((l) => l.slug === selectedSlug && availableSlugSet.has(l.slug)) || null,
     [selectedSlug, availableSlugSet]
   );
 
@@ -331,7 +341,7 @@ export function HomeLetterChooser({
         searchResult.companies.length === 1 ? 'y' : 'ies'
       } found.`;
     }
-    return 'Showing all 9 statutory letters.';
+    return `Showing ${searchResult.letters.length} available ${searchResult.letters.length === 1 ? 'letter' : 'letters'}.`;
   }, [searchResult, searchQuery]);
 
   return (
@@ -373,7 +383,8 @@ export function HomeLetterChooser({
               setSearchQuery(e.target.value);
               setFocusedIndex(-1);
             }}
-            placeholder="Try “deposit return” or “Equifax”"
+            placeholder={availableSlugSet.has('security-deposit-accounting-request') && availableSlugSet.has('credit-report-dispute-request')
+              ? 'Try “deposit return” or “Equifax”' : 'Search available letters and companies'}
             aria-label="Find a letter or company"
             className="w-full bg-slate-950 text-slate-100 placeholder-slate-400 text-sm pl-10 pr-9 py-2.5 rounded-lg border border-slate-700 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition"
           />
@@ -665,6 +676,8 @@ export function HomeLetterChooser({
           <p className="text-[11px] text-slate-400 mt-0.5">
             You’ll review your letter before paying.
           </p>
+          <CoverageNotice templates={templates.filter(item => !selectedLetter || item.slug === selectedLetter.slug)}
+            className="mt-2 text-xs leading-relaxed text-sky-200" />
         </div>
 
         <form
@@ -703,7 +716,7 @@ export function HomeLetterChooser({
           href="/companies"
           className="text-xs text-slate-400 hover:text-sky-400 transition inline-flex items-center gap-1"
         >
-          <span>Looking for a company address? Browse all 38 pre-addressed recipients in our company directory</span>
+          <span>Looking for a company address? Browse the recipient directory</span>
           <ArrowRight className="w-3 h-3" />
         </Link>
       </div>

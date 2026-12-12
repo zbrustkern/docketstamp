@@ -54,3 +54,9 @@ Historical user/provider data is inventoried before any migration. Dry-run plans
 For staging release, commit the exact verified source, push only the staging branch, build/roll out in `docketstamp-staging`, inspect effective public environment values, and confirm the served client identity. The Firebase Auth runbook records the commands and interactive verification limitations. Production branch, secrets and deployment remain separate.
 
 Server CAPI remains disabled until independently verifiable first-party consent and a customer preferences UI are implemented and tested; client JSON is not a grant. See [consent readiness](docs/marketing-consent-readiness.md).
+
+## Sprint 0021 — Partial coverage
+
+The public predicate in `src/lib/docket/template-policy.ts` intersects rules independently for residence and tenant property over 50 states and DC. Every applicable dimension must have coverage. Public examples can appear before a visitor declares location. The personalized evaluator checks the actual pair. Neither recipient nor sender postal state substitutes for a declaration.
+
+`lib/template-policy-store.ts` defaults missing documents to AZ/CA/NC exclusions and a nationwide credit dispute pause. Read failures close new work. Existing documents require audited activation. Resume checks current policy, conflicting locations require a fresh draft, and new stage and lock transactions read the policy before committing. Existing locks retain their frozen bytes. See [activation and rollback](docs/sprints/SPRINT-0021.md#release-and-rollback).

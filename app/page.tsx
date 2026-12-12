@@ -1,4 +1,4 @@
-import { PublicTemplateGate } from '@/src/components/docket/PublicTemplateGate';
+import { OfferCoverage, PublicTemplateGate } from '@/src/components/docket/PublicTemplateGate';
 import { getPubliclyEligibleSlugs } from '@/src/lib/docket/template-policy';
 import { getPublicAvailabilityForRequest } from '@/lib/public-template-availability';
 export const dynamic = 'force-dynamic';
@@ -262,6 +262,7 @@ export default async function HomePage() {
         <p className="text-center text-xs text-slate-400 max-w-xl mx-auto">
           Mailing options and prices are shown for review before checkout. Available provider records depend on the selected service.
         </p>
+        <OfferCoverage className="mx-auto mt-3 max-w-3xl text-center text-sm leading-relaxed text-slate-300" />
       </section>
 
       </PublicTemplateGate>

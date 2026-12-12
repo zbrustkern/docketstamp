@@ -33,7 +33,7 @@ import { SaveDraftLink } from './SaveDraftLink';
 import { interpolatedNoticeToText } from '@/lib/docket/renderer/notice-preview';
 import { CheckoutModal, type LockedPreview } from './CheckoutModal';
 import { AgentStagedBanner } from './AgentStagedBanner';
-import { useAgentHydration } from '@/hooks/useAgentHydration';
+import { savedDraftIssue, useAgentHydration } from '@/hooks/useAgentHydration';
 import { useWebMcpTools } from '@/hooks/useWebMcpTools';
 import {
   validateNoticeDraft,
@@ -41,16 +41,18 @@ import {
   clearNoticeDraft,
   resolveInitialWorkspaceDraft,
   getOrCreateDraftIdentity,
-  isDraftStorageScopeCurrent,
+  loadNoticeDraft,
+  createDraftId,
+  type StoredNoticeDraft,
 } from '@/lib/docket/draft-recovery';
 import { trackFunnelEvent } from '@/lib/telemetry';
 import { EntrySource } from '@/lib/types';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
 import { evaluateTemplateAvailability, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
-import { TemplateLocationFields } from './TemplateLocationFields';
+import { LetterAvailabilityCheck } from './LetterAvailabilityCheck';
 import { drainIgObservations, emitBusinessEvent } from '@/lib/admin-console/measurement/client';
 import { useAuth } from '@/context/AuthContext';
-import { resolveHistoryNavigation, safeWorkflowUrl, writeWorkflowHistory, workflowStepFromHistoryState, type WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
+import { resolveHistoryNavigation, writeWorkflowHistory, workflowStepFromHistoryState, type WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
 import { isAddressEvidenceCurrent, isCurrentAddressVerificationResponse, type AddressVerificationEvidence, type VerifiedAddressRole } from '@/lib/docket/address-verification-client';
 import { addressVerificationStatusLabel } from '@/lib/docket/address-verification-status';
 
@@ -70,6 +72,13 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   // Personal query inputs, session recovery and docket identifiers belong only
   // to this tab. The server page supplies the public facts and requirements.
   const [mounted, setMounted] = useState(false);
+  const { user, loading } = useAuth();
+  const params = useSearchParams();
+  const incomingLink = params?.get('stage') || params?.get('stageId');
+  // A new link or account must mount a separate draft. Keep the same instance when
+  // history sanitization removes the bearer from the address bar.
+  const link = useRef(incomingLink);
+  if (incomingLink) link.current = incomingLink;
   useEffect(() => {
     // The inner workspace removes query parameters from history. The layout
     // tracker may still be suspended when the workspace hydrates first.
@@ -89,31 +98,35 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     );
   }
 
-  if (!mounted) return null;
-  return <DocumentWorkspaceInner key={notice.slug} notice={notice} initialValues={initialValues} initialAvailability={initialAvailability} />;
+  if (!mounted || (loading && !user)) return null;
+  const accountContext = user?.uid || null;
+  return <DocumentWorkspaceInner key={JSON.stringify([notice.slug, accountContext, link.current])}
+    notice={notice} accountContext={accountContext} initialValues={initialValues} initialAvailability={initialAvailability} />;
 };
 
 const DocumentWorkspaceInner: React.FC<{
   notice: NoticeTemplateDefinition;
+  accountContext: string | null;
   initialValues?: Record<string, string>;
   initialAvailability?: PublicAvailabilityResponse | null;
-}> = ({ notice, initialValues = {}, initialAvailability }) => {
+}> = ({ notice, accountContext, initialValues = {}, initialAvailability }) => {
   const searchParams = useSearchParams();
   const availabilityState = useTemplateAvailability(initialAvailability);
-  const { user } = useAuth();
-  const accountContext = user?.uid || null;
+  const openingLink = !!(searchParams?.get('stage') || searchParams?.get('stageId'));
 
   // 1. Resolve initial draft values with strict URL prefill precedence
-  const initialResolved = useMemo(
-    () => resolveInitialWorkspaceDraft({ notice, initialValues, searchParams, accountContext }),
-    [notice, initialValues, searchParams, accountContext]
-  );
+  const [initialResolved] = useState(() => resolveInitialWorkspaceDraft({ notice, initialValues, searchParams, accountContext }));
+  const [savedLink, setSavedLink] = useState<StoredNoticeDraft['savedLink']>(() =>
+    openingLink ? undefined : loadNoticeDraft(notice.slug, accountContext)?.savedLink);
 
   const [docketId, setDocketId] = useState(() => initialResolved.userValues.docketId || generateDocketId());
-  const [userValues, setUserValues] = useState<Record<string, string>>(() => ({
-    ...initialResolved.userValues,
-    docketId,
-  }));
+  const [userValues, setUserValues] = useState<Record<string, string>>(() => {
+    const values = { ...initialResolved.userValues };
+    for (const key of ['consumerResidenceState', 'propertyState']) {
+      if (typeof values[key] === 'string') values[key] = values[key].trim().toUpperCase();
+    }
+    return { ...values, docketId };
+  });
   const [activeFieldKey, setActiveFieldKey] = useState<string | null>(null);
   const [isSignatureAdopted, setIsSignatureAdopted] = useState(false);
   const [isAffirmed, setIsAffirmed] = useState(false);
@@ -124,8 +137,8 @@ const DocumentWorkspaceInner: React.FC<{
   const [lockedPreview, setLockedPreview] = useState<LockedPreview | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<AddressVerificationStatus>('unverified');
   const [workflowStep, setWorkflowStep] = useState<WorkspaceWorkflowStep>('details');
-  const [draftIdentity, setDraftIdentity] = useState(() => getOrCreateDraftIdentity(notice.slug, accountContext));
-  const [draftAccountContext, setDraftAccountContext] = useState<string | null>(accountContext);
+  const [draftIdentity, setDraftIdentity] = useState(() =>
+    openingLink ? { draftId: createDraftId(), draftRevision: 0 } : getOrCreateDraftIdentity(notice.slug, accountContext));
   const [addressEvidence, setAddressEvidence] = useState<Partial<Record<VerifiedAddressRole, AddressVerificationEvidence>>>({});
   const [addressReview, setAddressReview] = useState<Partial<Record<VerifiedAddressRole, { status: 'idle' | 'checking' | 'verified' | 'suggestion' | 'error'; message?: string; suggested?: Record<string, string>; evidence?: AddressVerificationEvidence; standardizedEvidence?: AddressVerificationEvidence }>>>({});
   const verificationRequestIdsRef = useRef<Record<string, number>>({});
@@ -140,49 +153,6 @@ const DocumentWorkspaceInner: React.FC<{
   const userEditedKeysRef = useRef<Set<string>>(new Set());
   const draftRevisionRef = useRef<number>(draftIdentity.draftRevision);
   const [draftRevision, setDraftRevision] = useState(draftRevisionRef.current);
-
-  // Authentication may resolve after the workspace mounts. Switch the recovery
-  // scope atomically so a guest draft is never persisted under an account key.
-  useEffect(() => {
-    if (isDraftStorageScopeCurrent(draftAccountContext, accountContext)) return;
-    const safeParams = typeof window === 'undefined'
-      ? searchParams
-      : new URL(safeWorkflowUrl(window.location.href), window.location.origin).searchParams;
-    const scopedDraft = resolveInitialWorkspaceDraft({ notice, initialValues, searchParams: safeParams, accountContext });
-    const identity = getOrCreateDraftIdentity(notice.slug, accountContext);
-    const scopedDocketId = scopedDraft.userValues.docketId || generateDocketId();
-    const blockedHydrationKeys = [
-      ...notice.fields.map((field) => field.key),
-      'senderFullName', 'senderAddressLine1', 'senderAddressLine2', 'senderCity', 'senderState', 'senderZip',
-      'recipientFormalName', 'recipientAddressLine1', 'recipientAddressLine2', 'recipientCity', 'recipientState', 'recipientZip',
-      'propertyState', 'consumerResidenceState', 'docketId', 'bureauEntityId', 'tier',
-    ];
-    userEditedKeysRef.current = new Set(blockedHydrationKeys);
-    verificationRequestIdsRef.current.sender = (verificationRequestIdsRef.current.sender || 0) + 1;
-    verificationRequestIdsRef.current.recipient = (verificationRequestIdsRef.current.recipient || 0) + 1;
-    setUserValues({ ...scopedDraft.userValues, docketId: scopedDocketId });
-    setDocketId(scopedDocketId);
-    setSelectedTier(scopedDraft.selectedTier);
-    tierExplicit.current = scopedDraft.tierExplicit;
-    setReceiptEmail('');
-    setLockedPreview(null);
-    hasAutoAdvancedRef.current = false;
-    setDraftIdentity(identity);
-    draftRevisionRef.current = identity.draftRevision;
-    setDraftRevision(identity.draftRevision);
-    setIsSignatureAdopted(false);
-    setIsAffirmed(false);
-    setSignatureInvalidatedByEdit(false);
-    setVerificationStatus('unverified');
-    setAddressEvidence({});
-    setAddressReview({});
-    historyReadinessRef.current = { checkoutReady: false, paymentReady: false };
-    setIsCheckoutOpen(false);
-    setWorkflowStep('details');
-    setMobileView('drawer');
-    setDraftAccountContext(accountContext);
-    writeWorkflowHistory('details', true);
-  }, [accountContext, draftAccountContext, initialValues, notice, searchParams]);
 
   const transitionWorkflowStep = (step: WorkspaceWorkflowStep, replace = false) => {
     if (!replace && step === workflowStep) return;
@@ -348,6 +318,33 @@ const DocumentWorkspaceInner: React.FC<{
     userEditedKeys: userEditedKeysRef.current,
   });
 
+  // Keep only declarations and expiry in tab recovery. The bearer stays in memory.
+  useEffect(() => {
+    if (!savedLink && hydration.stageReady && hydration.savedLink) setSavedLink(hydration.savedLink);
+  }, [hydration.stageReady, hydration.savedLink, savedLink]);
+
+  const availability = availabilityState.data?.templates.find(entry => entry.slug === notice.slug);
+  const availabilityDecision = availability ? evaluateTemplateAvailability(availability, userValues) : null;
+  const conflict = savedLink && (['consumerResidenceState', 'propertyState'] as const)
+    .find(key => savedLink[key] && savedLink[key] !== userValues[key]);
+  const stageIssue = savedLink && !(Date.parse(savedLink.expiresAt) > Date.now()) ? savedDraftIssue(410, {})
+    : conflict ? savedDraftIssue(409, { code: conflict === 'propertyState' ? 'PROPERTY_STATE_CONFLICT' : 'RESIDENCE_STATE_CONFLICT' })
+    : hydration.stageIssue;
+  const applyingLink = !!hydration.savedLink && !savedLink;
+  const editorReady = !!availabilityDecision?.allowed && !availabilityState.loading && !availabilityState.error &&
+    hydration.stageReady && !applyingLink && !stageIssue;
+  const wasChecking = useRef(!editorReady);
+  const drawerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (editorReady && wasChecking.current && mobileView === 'drawer') {
+      drawerRef.current?.focus({ preventScroll: true });
+      drawerRef.current?.scrollIntoView({ block: 'start' });
+    } else if (!editorReady && !wasChecking.current) {
+      document.querySelector('[data-location-check]')?.scrollIntoView({ block: 'start' });
+    }
+    wasChecking.current = !editorReady;
+  }, [editorReady, mobileView]);
+
   // Safe entrySource computation (§11)
   const entrySource: EntrySource = useMemo(() => {
     const srcParam = searchParams?.get('source');
@@ -455,7 +452,7 @@ const DocumentWorkspaceInner: React.FC<{
   }, [notice.slug, draftRevision, validation.completedCount, validation.totalCount]);
 
   useEffect(() => {
-    if (!validation.isValid) return;
+    if (!editorReady || !validation.isValid) return;
     emitBusinessEvent({
       eventName: 'details_ready',
       noticeId: notice.slug,
@@ -464,13 +461,13 @@ const DocumentWorkspaceInner: React.FC<{
       draftRevision: draftRevisionRef.current,
       logicalKey: `details:${notice.slug}:r${draftRevisionRef.current}`,
     });
-  }, [validation.isValid, userValues, notice.slug, selectedTier, entrySource]);
+  }, [editorReady, validation.isValid, userValues, notice.slug, selectedTier, entrySource]);
 
   // Session-scoped draft persistence (tab-scoped, no permanent sensitive data in localStorage)
   useEffect(() => {
-    if (!isDraftStorageScopeCurrent(draftAccountContext, accountContext)) return;
-    if (hydration.stageId && (hydration.isLoadingStage || hydration.stageError || hydration.stagedSource !== 'stage')) return;
+    if (!hydration.stageReady || applyingLink || stageIssue) return;
     saveNoticeDraft(notice.slug, {
+      savedLink,
       userValues,
       selectedRecipientId: userValues.bureauEntityId || hydration.explicitRecipientId,
       selectedTier,
@@ -479,18 +476,18 @@ const DocumentWorkspaceInner: React.FC<{
       draftId: draftIdentity.draftId,
       draftRevision,
     }, accountContext);
-  }, [notice.slug, userValues, selectedTier, docketId, hydration.explicitRecipientId, draftIdentity.draftId, draftRevision, accountContext, draftAccountContext]);
+  }, [notice.slug, userValues, selectedTier, docketId, hydration.explicitRecipientId, draftIdentity.draftId, draftRevision, accountContext, hydration.stageReady, stageIssue, applyingLink, savedLink]);
 
   // Move once when a complete entry or prefilling action becomes ready.
   useEffect(() => {
-    if (hydration.isLoadingStage || hydration.stageError || isSignatureAdopted || hasAutoAdvancedRef.current) return;
+    if (!editorReady || isSignatureAdopted || hasAutoAdvancedRef.current) return;
     if (validation.isValid) {
       hasAutoAdvancedRef.current = true;
       setActiveFieldKey('signature');
     } else if (hydration.isStaged && !userEditedKeysRef.current.size && validation.firstInvalidFieldKey) {
       setActiveFieldKey(validation.firstInvalidFieldKey);
     }
-  }, [hydration.isLoadingStage, hydration.stageError, hydration.isStaged, validation.isValid, validation.firstInvalidFieldKey, isSignatureAdopted]);
+  }, [editorReady, hydration.isStaged, validation.isValid, validation.firstInvalidFieldKey, isSignatureAdopted]);
 
   // Real-time pure deterministic interpolation
   const interpolatedDoc = useMemo(() => {
@@ -514,11 +511,16 @@ const DocumentWorkspaceInner: React.FC<{
     paymentReady: historyReadinessRef.current.paymentReady,
   };
 
-  const handleFieldValueChange = (key: string, value: string) => {
-    if (userValues[key] !== value && editProgressRef.current.started !== notice.slug) {
+  const recordFirstEdit = (changes: Record<string, string>) => {
+    if (editProgressRef.current.started !== notice.slug && Object.entries(changes).some(([key, value]) =>
+      key !== 'consumerResidenceState' && key !== 'propertyState' && userValues[key] !== value)) {
       editProgressRef.current.started = notice.slug;
       emitBusinessEvent({ eventName: 'draft_edit_started', noticeId: notice.slug, logicalKey: 'first-edit:' + notice.slug });
     }
+  };
+
+  const handleFieldValueChange = (key: string, value: string) => {
+    recordFirstEdit({ [key]: value });
     draftRevisionRef.current += 1;
     historyReadinessRef.current.paymentReady = false;
     setDraftRevision(draftRevisionRef.current);
@@ -540,28 +542,13 @@ const DocumentWorkspaceInner: React.FC<{
     setAddressEvidence({});
     setAddressReview({});
 
-    const addressKeys = [
-      'senderFullName',
-      'senderAddressLine1',
-      'senderAddressLine2',
-      'senderCity',
-      'senderState',
-      'senderZip',
-      'recipientFormalName',
-      'recipientAddressLine1',
-      'recipientAddressLine2',
-      'recipientCity',
-      'recipientState',
-      'recipientZip',
-      'leasedPremisesAddress',
-      'vacatedPremisesAddress',
-      'rentalPropertyAddress',
-      'servicePropertyAddress',
-      'forwardingAddress',
-      'propertyState',
-    ];
-    if (addressKeys.includes(key)) {
-      setVerificationStatus('unverified');
+    if (key === 'consumerResidenceState' || key === 'propertyState') {
+      historyReadinessRef.current.checkoutReady = false;
+      setLockedPreview(null);
+      setIsCheckoutOpen(false);
+      setActiveFieldKey(null);
+      setMobileView('drawer');
+      transitionWorkflowStep('details');
     }
   };
 
@@ -579,7 +566,12 @@ const DocumentWorkspaceInner: React.FC<{
   useWebMcpTools({
     notice,
     currentValues: userValues,
-    canEdit: !isCheckoutOpen && !hydration.isLoadingStage && !hydration.stageError,
+    canEdit: !isCheckoutOpen && !applyingLink && !availabilityState.error && !availabilityState.loading &&
+      ((hydration.stageReady && !stageIssue) || stageIssue?.kind === 'location'),
+    missingStageLocations: stageIssue?.requiredFields,
+    canPreview: editorReady,
+    savedLink: hydration.savedLink || savedLink,
+    stageIssue: stageIssue?.kind || (hydration.isLoadingStage || applyingLink ? 'loading' : undefined),
     getPreview: () => lockedPreview ? { previewKind: 'frozen', ...lockedPreview } : {
       previewKind: 'draft',
       previewText: interpolatedNoticeToText(interpolatedDoc, { signatureAdopted: isSignatureAdopted }),
@@ -605,6 +597,9 @@ const DocumentWorkspaceInner: React.FC<{
       return { missingRequiredFields, invalidFields, cassStatus, nextAction, tier: selectedTier };
     },
     onUpdateValues: fields => {
+      recordFirstEdit(fields);
+      setLockedPreview(null);
+      historyReadinessRef.current.checkoutReady = false;
       draftRevisionRef.current += 1;
       historyReadinessRef.current.paymentReady = false;
       setDraftRevision(draftRevisionRef.current);
@@ -747,46 +742,38 @@ const DocumentWorkspaceInner: React.FC<{
     setIsAffirmed(false);
     setSignatureInvalidatedByEdit(false);
     setVerificationStatus('unverified');
-    const freshResolved = resolveInitialWorkspaceDraft({ notice, initialValues, searchParams, accountContext });
     const freshDocketId = generateDocketId();
-    setUserValues({
-      ...freshResolved.userValues,
-      docketId: freshDocketId,
-    });
+    setUserValues({ docketId: freshDocketId });
+    setSavedLink(undefined);
     setDocketId(freshDocketId);
-    setSelectedTier(freshResolved.selectedTier);
-    tierExplicit.current = freshResolved.tierExplicit;
+    setSelectedTier(notice.recommendedTier);
+    tierExplicit.current = false;
+    verificationRequestIdsRef.current.sender = (verificationRequestIdsRef.current.sender || 0) + 1;
+    verificationRequestIdsRef.current.recipient = (verificationRequestIdsRef.current.recipient || 0) + 1;
+    historyReadinessRef.current = { checkoutReady: false, paymentReady: false };
+    setIsCheckoutOpen(false);
+    setMobileView('drawer');
+    transitionWorkflowStep('details', true);
     hasAutoAdvancedRef.current = false;
     setReceiptEmail('');
     setLockedPreview(null);
     setAddressEvidence({});
     setAddressReview({});
     hydration.startFresh();
-    setActiveFieldKey(notice.fields[0]?.key || null);
+    setActiveFieldKey(null);
   };
 
-  const availability = availabilityState.data?.templates.find(entry => entry.slug === notice.slug);
-  const availabilityDecision = availability ? evaluateTemplateAvailability(availability, userValues) : null;
-  if (availabilityState.loading || availabilityState.error || !availabilityDecision?.allowed) {
-    const locationAvailability = availability ? {
-      ...availability,
-      requiresResidence: availability.requiresResidence || !!availabilityDecision?.requiredFields.includes('consumerResidenceState'),
-      requiresProperty: availability.requiresProperty || !!availabilityDecision?.requiredFields.includes('propertyState'),
-    } : null;
-    const needsLocation = locationAvailability?.available && (locationAvailability.requiresResidence || locationAvailability.requiresProperty);
-    return <main className="min-h-screen bg-slate-950 px-4 py-10 text-slate-100">
-      <div className="mx-auto max-w-lg space-y-5 rounded-xl border border-slate-700 bg-slate-900 p-6">
-        <a href="/" className="text-sm text-sky-400">← Choose a letter</a>
-        <h1 className="text-2xl font-serif font-bold">{notice.title}</h1>
-        {availabilityState.loading ? <p role="status">Checking availability…</p> : availabilityState.error ? <>
-          <p role="alert">{availabilityState.error}</p><button type="button" onClick={availabilityState.refresh} className="rounded-lg bg-sky-700 px-4 py-2 text-white">Try again</button>
-        </> : <>
-          <h2 className="text-lg font-semibold">{needsLocation ? 'Check availability for your location' : 'This letter is currently unavailable'}</h2>
-          {needsLocation && <TemplateLocationFields availability={locationAvailability} values={userValues} onChange={handleFieldValueChange} />}
-          <p role="status" className="text-sm text-slate-300">{availabilityDecision?.message || 'Please choose another available letter.'}</p>
-        </>}
-      </div>
-    </main>;
+  if (!editorReady) {
+    return <LetterAvailabilityCheck
+      notice={notice} availability={availability} decision={availabilityDecision}
+      values={userValues} onChange={handleFieldValueChange}
+      loading={availabilityState.loading || applyingLink || (hydration.isLoadingStage && !stageIssue)}
+      error={availabilityState.error} stageIssue={stageIssue}
+      retry={() => { availabilityState.refresh(); if (hydration.stageError) hydration.retryStageLoad(); }}
+      restore={conflict && stageIssue?.kind === 'conflict'
+        ? () => handleFieldValueChange(conflict, savedLink![conflict]!) : undefined}
+      startFresh={handleResetDraft}
+    />;
   }
 
   return (
@@ -806,13 +793,7 @@ const DocumentWorkspaceInner: React.FC<{
         docketId={docketId}
       />
 
-      {hydration.stageError ? (
-        <div role="alert" className="bg-amber-100 p-3 text-sm text-slate-900">
-          The saved draft could not be opened.
-          <button type="button" className="ml-3 underline" onClick={hydration.retryStageLoad}>Retry</button>
-          <button type="button" className="ml-3 underline" onClick={hydration.startFresh}>Start fresh</button>
-        </div>
-      ) : !hydration.isLoadingStage && <SaveDraftLink notice={notice} values={userValues} tier={selectedTier} />}
+      <SaveDraftLink notice={notice} values={userValues} tier={selectedTier} />
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
@@ -838,7 +819,7 @@ const DocumentWorkspaceInner: React.FC<{
                   stageError={hydration.stageError}
                   onJumpToNextAction={handleJumpToNextAction}
                   onRetryStageLoad={hydration.retryStageLoad}
-                  onStartFresh={hydration.startFresh}
+                  onStartFresh={handleResetDraft}
                 />
               </div>
             )}
@@ -867,8 +848,8 @@ const DocumentWorkspaceInner: React.FC<{
         </main>
 
         {/* Right Sidebar: Guided Field Drawer */}
-        <aside
-          className={`w-full md:w-[460px] md:min-w-[420px] h-[calc(100vh-57px)] md:sticky md:top-[57px] flex-shrink-0 ${
+        <aside ref={drawerRef} tabIndex={-1} aria-label="Letter details"
+          className={`scroll-mt-16 w-full md:w-[460px] md:min-w-[420px] h-[calc(100vh-57px)] md:sticky md:top-[57px] flex-shrink-0 ${
             mobileView === 'document' ? 'hidden md:flex' : 'flex'
           }`}
         >
@@ -889,6 +870,7 @@ const DocumentWorkspaceInner: React.FC<{
             onReviewLetter={handleReviewLetter}
             onCompleteDrawer={() => { transitionWorkflowStep('delivery'); setIsCheckoutOpen(true); }}
             onResetDraft={handleResetDraft}
+            showResidence={availability?.requiresResidence}
             postalCodeLookup={lookupPostalCodeLocally}
             addressReview={addressReview}
             addressEvidence={addressEvidence}
