@@ -1,7 +1,11 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowLeft, Scale, ShieldCheck, AlertTriangle, FileText, Send, Ban } from "lucide-react";
-import { STATUTORY_COMPLIANCE_DISCLOSURE } from "@/src/lib/docket/guardrails";
+import { STATUTORY_COMPLIANCE_DISCLOSURE, UPL_COMPLIANCE_FOOTER_TEXT } from "@/src/lib/docket/guardrails";
+import { getPublicAvailabilityForRequest } from "@/lib/public-template-availability";
+import { GeographicAvailabilitySection } from "@/src/components/docket/GeographicAvailability";
+
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: "UPL & Legal Disclaimer — DocketStamp",
@@ -9,7 +13,8 @@ export const metadata = {
     "Statutory self-help disclosure, unauthorized practice of law (UPL) safe harbor, postal irreversibility, and standardized template disclaimers for DocketStamp.",
 };
 
-export default function DisclaimerPage() {
+export default async function DisclaimerPage() {
+  const availability = await getPublicAvailabilityForRequest();
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 selection:bg-amber-100 selection:text-amber-900 pb-20">
       {/* Top Header */}
@@ -129,10 +134,13 @@ export default function DisclaimerPage() {
             </p>
           </section>
 
+          <GeographicAvailabilitySection number={6} initialAvailability={availability} />
+
           {/* Institutional Contact Footnote */}
           <div className="pt-6 border-t border-slate-700/80 text-xs text-slate-400 space-y-1">
             <p className="font-mono text-slate-300 font-semibold">WESTERN AMALGAMATED &bull; DOCKET REGISTRY COMPLIANCE</p>
             <p>Business and compliance correspondence: <span className="font-mono text-slate-200">legal@docketstamp.com</span></p>
+            <p>{UPL_COMPLIANCE_FOOTER_TEXT('DS-2026-DEMO')}</p>
           </div>
         </div>
       </main>

@@ -110,3 +110,21 @@ test('status never advertises a stale next action during staged hydration', asyn
   changeValues = true;
   assert.deepEqual(await status.execute({}), { success: false, code: 'DRAFT_CHANGED', nextAction: 'refresh_status' });
 });
+
+test('WebMCP requires an explicit residence before preview and keeps the recipient separate', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  const restricted = { ...entry, requiresResidence: true, residenceRules: [{ mode: 'blocklist', states: ['AZ', 'CA', 'NC'] }] };
+  globalThis.fetch = async () => Response.json({ revision: 2, templates: [restricted] });
+  const { workspace, call } = setup();
+  assert.equal((await call('get_docket_preview') as any).success, false);
+  const missing = await call('fill_docket_fields', { senderState: 'TX', recipientId: 'leg_rku' }) as any;
+  assert.equal(missing.code, 'LOCATION_REQUIRED');
+  assert.deepEqual(missing.requiredFields, ['consumerResidenceState']);
+  const denied = await call('fill_docket_fields', { consumerResidenceState: 'NC', recipientId: 'leg_rku' }) as any;
+  assert.equal(denied.code, 'LOCATION_UNAVAILABLE');
+  assert.deepEqual(workspace.currentValues, {});
+  assert.equal((await call('fill_docket_fields', { consumerResidenceState: 'TX', recipientId: 'leg_rku' }) as any).success, true);
+  assert.equal(workspace.currentValues.recipientState, 'CA');
+  assert.equal((await call('get_docket_preview') as any).success, true);
+});

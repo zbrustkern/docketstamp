@@ -12,7 +12,7 @@
  *    - tools/call execution for all 3 tools, including guardrail rejection
  * 3. GET /llms.txt
  *    - Returns 200 text/plain
- *    - Contains all 9 notice slugs and all 38 verified recipient names / IDs
+ *    - Contains eight public notice slugs and compatible recipient names / IDs
  *    - Core invariant: "Agents stage, humans sign and pay"
  * 4. GET /.well-known/openapi.json
  *    - Returns 200 application/json
@@ -49,6 +49,7 @@ describe('1. Staged Draft API (/api/docket/stage & /api/docket/stage/[stageId])'
           zip: '94105',
         },
         fieldValues: {
+          consumerResidenceState: 'DC',
           productOrServiceName: 'Withings Body Smart Scale',
           accountOrSerialIdentifier: 'SN-00998877',
           purchaseDate: '2025-06-15',
@@ -117,6 +118,7 @@ describe('1. Staged Draft API (/api/docket/stage & /api/docket/stage/[stageId])'
           zip: '78702',
         },
         fieldValues: {
+          consumerResidenceState: 'DC',
           vacatedPremisesAddress: '123 Elm St, Apt 4A, Austin, TX 78701',
           moveOutDate: '2026-09-30',
           depositAmount: '$2,000.00',
@@ -135,7 +137,7 @@ describe('1. Staged Draft API (/api/docket/stage & /api/docket/stage/[stageId])'
     assert.equal(data.noticeSlug, 'security-deposit-accounting-request');
   });
 
-  it('returns 404 for an unknown or expired stageId', async () => {
+  it('returns 404 for an unknown stageId', async () => {
     const req = new NextRequest('http://localhost:3000/api/docket/stage/DS-STAGE-NONEXIST');
     const res = await stageGet(req, { params: Promise.resolve({ stageId: 'DS-STAGE-NONEXIST' }) });
 
@@ -289,7 +291,7 @@ describe('2. Remote MCP Endpoint (/api/mcp)', () => {
     assert.ok(toolNames.includes('stage_certified_notice'));
   });
 
-  it('executes tools/call: list_docket_notices returning all 9 cartridges', async () => {
+  it('executes tools/call: list_docket_notices returning eight available templates', async () => {
     const req = new NextRequest('http://localhost:3000/api/mcp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -311,12 +313,12 @@ describe('2. Remote MCP Endpoint (/api/mcp)', () => {
     assert.ok(data.result.content[0].text);
 
     const notices = JSON.parse(data.result.content[0].text);
-    assert.equal(notices.length, 9);
+    assert.equal(notices.length, 8);
     const slugs = notices.map((n: any) => n.slug);
     assert.ok(slugs.includes('tenant-notice-of-intent-to-vacate'));
     assert.ok(slugs.includes('security-deposit-accounting-request'));
     assert.ok(slugs.includes('tenant-repair-and-maintenance-notice'));
-    assert.ok(slugs.includes('credit-report-dispute-request'));
+    assert.ok(!slugs.includes('credit-report-dispute-request'));
     assert.ok(slugs.includes('debt-dispute-information-request'));
     assert.ok(slugs.includes('service-cancellation-request'));
     assert.ok(slugs.includes('product-complaint-refund-request'));
@@ -369,6 +371,7 @@ describe('2. Remote MCP Endpoint (/api/mcp)', () => {
               zip: '98101',
             },
             fieldValues: {
+              consumerResidenceState: 'DC',
               productOrPlatformName: 'Roku Streaming Stick 4K',
               accountIdentifier: 'john.citizen@example.com',
             },
@@ -436,7 +439,7 @@ describe('2. Remote MCP Endpoint (/api/mcp)', () => {
 });
 
 describe('3. Discovery Manifests (/llms.txt and /.well-known/openapi.json)', () => {
-  it('returns text/plain for /llms.txt with all 9 cartridges and all 38 verified recipients', async () => {
+  it('returns text/plain for /llms.txt with eight available templates and compatible recipients', async () => {
     const res = await llmsTxtGet();
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-type')?.includes('text/plain'));
@@ -451,21 +454,21 @@ describe('3. Discovery Manifests (/llms.txt and /.well-known/openapi.json)', () 
     assert.ok(text.includes('POST https://docketstamp.com/api/docket/stage'));
     assert.ok(text.includes('POST https://docketstamp.com/api/mcp'));
 
-    // All 9 notice slugs must be present
+    // Held offers are absent from guidance and examples.
     for (const cartridge of ALL_NOTICE_CARTRIDGES) {
-      assert.ok(
-        text.includes(cartridge.slug),
-        `llms.txt must contain notice slug: ${cartridge.slug}`
+      assert.equal(
+        text.includes(cartridge.slug), cartridge.slug !== 'credit-report-dispute-request',
+        `llms.txt availability for ${cartridge.slug}`
       );
     }
 
-    // All 38 verified recipient IDs must be present
+    // Suggestions must have a compatible offer.
     const recipients = getAllVerifiedRecipients();
     assert.equal(recipients.length, 38, 'Canonical verified recipients must be exactly 38');
     for (const recipient of recipients) {
       assert.ok(
-        text.includes(recipient.id),
-        `llms.txt must contain recipient id: ${recipient.id}`
+        text.includes(recipient.id) === (recipient.category !== 'credit_bureau'),
+        `llms.txt availability for recipient ${recipient.id}`
       );
     }
   });
@@ -488,15 +491,15 @@ describe('3. Discovery Manifests (/llms.txt and /.well-known/openapi.json)', () 
 
     // Schemas
     const noticeEnum = spec.components.schemas.NoticeSlug.enum;
-    assert.equal(noticeEnum.length, 9, 'OpenAPI NoticeSlug enum must list all 9 cartridges');
+    assert.equal(noticeEnum.length, 8, 'OpenAPI NoticeSlug enum must list eight available templates');
     for (const cartridge of ALL_NOTICE_CARTRIDGES) {
-      assert.ok(noticeEnum.includes(cartridge.slug), `OpenAPI NoticeSlug enum must include ${cartridge.slug}`);
+      assert.equal(noticeEnum.includes(cartridge.slug), cartridge.slug !== 'credit-report-dispute-request', `OpenAPI NoticeSlug availability for ${cartridge.slug}`);
     }
 
     const recipientEnum = spec.components.schemas.VerifiedRecipientId.enum;
-    assert.equal(recipientEnum.length, 38, 'OpenAPI VerifiedRecipientId enum must list all 38 recipients');
+    assert.equal(recipientEnum.length, 35, 'OpenAPI lists compatible recipients only');
     for (const recipient of getAllVerifiedRecipients()) {
-      assert.ok(recipientEnum.includes(recipient.id), `OpenAPI VerifiedRecipientId enum must include ${recipient.id}`);
+      assert.equal(recipientEnum.includes(recipient.id), recipient.category !== 'credit_bureau', `OpenAPI VerifiedRecipientId availability for ${recipient.id}`);
     }
   });
 });
@@ -558,7 +561,7 @@ describe('Sprint 0018 draft and transport contract', () => {
     if (restored.ok) assert.equal(restored.draft.previewText, staged.previewText);
   });
   it('preserves optional blanks and addresses, strips authority, checks tiers and compatible recipients', async () => {
-    const data = { noticeSlug: 'service-cancellation-request', fieldValues: { senderFullName: 'Alex Example', senderCity: 'Austin', recipientFormalName: 'Example Cable', executionDate: 'forged', approval: 'yes', signatureAdopted: 'true' }, tier: 'first_class' };
+    const data = { noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'DC', senderFullName: 'Alex Example', senderCity: 'Austin', recipientFormalName: 'Example Cable', executionDate: 'forged', approval: 'yes', signatureAdopted: 'true' }, tier: 'first_class' };
     const staged = await createStagedDraft(data as any);
     assert.ok(staged.success);
     if (!staged.success) return;
@@ -568,7 +571,7 @@ describe('Sprint 0018 draft and transport contract', () => {
     assert.equal(staged.draft.fieldValues.approval, undefined);
     assert.equal(staged.draft.fieldValues.executionDate, undefined);
     assert.equal(staged.draft.fieldValues.senderCity, 'Austin');
-    for (const input of [{ ...data, recommendedTier: 'certified' }, { ...data, tier: 'overnight' }, { ...data, recipientId: 'cra_eqf' }, { ...data, fieldValues: { senderZip: 'ZZZ' } }, { ...data, customRecipient: { name: 'Planet Fitness' } }]) {
+    for (const input of [{ ...data, recommendedTier: 'certified' }, { ...data, tier: 'overnight' }, { ...data, recipientId: 'cra_eqf' }, { ...data, fieldValues: { consumerResidenceState: 'DC', senderZip: 'ZZZ' } }, { ...data, customRecipient: { name: 'Planet Fitness' } }]) {
       const failed = await createStagedDraft(input as any); assert.equal(failed.success, false);
     }
   });
@@ -577,7 +580,7 @@ describe('Sprint 0018 draft and transport contract', () => {
     try {
       for (const origin of ['https://staging.docketstamp.com', 'https://docketstamp-stage.web.app']) {
         process.env.NEXT_PUBLIC_APP_URL = origin;
-        const staged = await createStagedDraft({ noticeSlug: 'service-cancellation-request' });
+        const staged = await createStagedDraft({ noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'TX' } });
         assert.ok(staged.success);
         if (staged.success) assert.equal(new URL(staged.reviewUrl).origin, origin);
         const manifest = await poppyGet();
@@ -588,7 +591,7 @@ describe('Sprint 0018 draft and transport contract', () => {
       }
       for (const origin of ['http://example.com', 'https://user:pass@example.com', 'https://example.com/path', 'https://127.0.0.1']) {
         process.env.NEXT_PUBLIC_APP_URL = origin;
-        assert.equal((await createStagedDraft({ noticeSlug: 'service-cancellation-request' })).success, false);
+        assert.equal((await createStagedDraft({ noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'TX' } })).success, false);
       }
     } finally { if (old === undefined) delete process.env.NEXT_PUBLIC_APP_URL; else process.env.NEXT_PUBLIC_APP_URL = old; }
   });
@@ -596,21 +599,23 @@ describe('Sprint 0018 draft and transport contract', () => {
     const id = 'DS-STAGE-' + 'A'.repeat(32);
     const record = { stageId: id, noticeSlug: 'service-cancellation-request', noticeTitle: 'Example', fieldValues: {}, recommendedTier: 'certified', createdAt: '2026-01-01T12:00:00.000Z', expiresAt: new Date(Date.now() + 60000).toISOString() };
     await firestoreDb.collection('staged_drafts_v1').doc(id).set(record);
-    const first = await retrieveStagedDraft(id); const second = await retrieveStagedDraft(id);
+    assert.equal((await retrieveStagedDraft(id)).code, 'LOCATION_REQUIRED');
+    const first = await retrieveStagedDraft(id, { consumerResidenceState: 'TX' });
+    const second = await retrieveStagedDraft(id, { consumerResidenceState: 'TX' });
     assert.ok(first.ok && second.ok);
     if (first.ok && second.ok) { assert.equal(first.draft.previewText, second.draft.previewText); assert.match(first.draft.previewText!, /2026-01-01 12:00:00 UTC/); }
     const expiredId = 'DS-STAGE-' + 'B'.repeat(32);
     await firestoreDb.collection('staged_drafts_v1').doc(expiredId).set({ ...record, stageId: expiredId, expiresAt: '2000-01-01T00:00:00.000Z' });
-    assert.equal((await retrieveStagedDraft(expiredId)).ok, false);
+    assert.equal((await retrieveStagedDraft(expiredId)).code, 'EXPIRED');
   });
   it('returns no resume authority when durable persistence fails', async (t) => {
     t.mock.method(firestoreDb, 'runTransaction', async () => { throw new Error('synthetic storage failure'); });
-    const failed = await createStagedDraft({ noticeSlug: 'service-cancellation-request' });
+    const failed = await createStagedDraft({ noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'TX' } });
     assert.equal(failed.success, false);
     assert.equal((failed as any).code, 'STORAGE_UNAVAILABLE');
     assert.equal((failed as any).stageId, undefined);
     assert.equal((failed as any).reviewUrl, undefined);
-    const preview = await previewStagedDraft({ noticeSlug: 'service-cancellation-request' });
+    const preview = await previewStagedDraft({ noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'TX' } });
     assert.equal(preview.success, true, 'read-only preview must not invoke the write transaction');
   });
   it('matches all nine deterministic interpolation bodies, including escaped user text', () => {
@@ -627,7 +632,7 @@ describe('Sprint 0018 draft and transport contract', () => {
     }
   });
   it('returns no-store for drafts, MCP and discovery and keeps matching prices', async () => {
-    const stage = await stagePost(new NextRequest('https://docketstamp.com/api/docket/stage', { method: 'POST', body: JSON.stringify({ noticeSlug: 'service-cancellation-request' }) }));
+    const stage = await stagePost(new NextRequest('https://docketstamp.com/api/docket/stage', { method: 'POST', body: JSON.stringify({ noticeSlug: 'service-cancellation-request', fieldValues: { consumerResidenceState: 'TX' } }) }));
     assert.match(stage.headers.get('cache-control')!, /no-store/);
     const specResponse = await openApiGet(); const spec = await specResponse.json();
     const llms = await (await llmsTxtGet()).text();
@@ -639,5 +644,101 @@ describe('Sprint 0018 draft and transport contract', () => {
       for (const job of jobs) assert.equal(job.pricingTiers[tier.id].priceCents, tier.priceCents);
     }
     assert.ok(jobs.some((job: any) => job.jobUrl.includes('/send/')));
+  });
+});
+
+describe('Geographic checks at agent and resume boundaries', () => {
+  async function read(id: string, search = '') {
+    return stageGet(new NextRequest(`https://docketstamp.com/api/docket/stage/${id}?${search}`), { params: Promise.resolve({ stageId: id }) });
+  }
+  it('publishes matching job declarations in each discovery surface', async () => {
+    const spec = await (await openApiGet()).json();
+    const guidance = await (await llmsTxtGet()).text();
+    const list = await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_docket_notices' } });
+    const notices = JSON.parse((await list.json()).result.content[0].text);
+    for (const job of notices) {
+      const expected = job.category === 'tenant' ? ['consumerResidenceState', 'propertyState'] : ['consumerResidenceState'];
+      const openApiJob = spec['x-public-jobs'].find((n: any) => n.noticeSlug === job.slug);
+      assert.deepEqual(openApiJob.requiredLocationFields, expected);
+      assert.deepEqual(job.requiredLocationFields, expected);
+      assert.deepEqual(job.allowedLocationValues, openApiJob.allowedLocationValues);
+      for (const key of expected) {
+        assert.equal(job.allowedLocationValues[key].length, 48);
+        assert.ok(job.allowedLocationValues[key].includes('DC'));
+        for (const state of ['AZ', 'CA', 'NC']) assert.ok(!job.allowedLocationValues[key].includes(state));
+      }
+      assert.ok(guidance.split('Slug: ' + job.slug)[1].split('###')[0].includes('Required location fields in fieldValues: ' + expected.join(', ')));
+    }
+  });
+
+  it('denies mixed, missing, invalid and held preparations before returning any text or link', async () => {
+    const before = (await firestoreDb.collection('staged_drafts_v1').get()).size;
+    const tenant = STAGE_EXAMPLE.noticeSlug;
+    for (const [noticeSlug, fieldValues, code] of [
+      [tenant, { consumerResidenceState: 'CA', propertyState: 'TX' }, 'LOCATION_UNAVAILABLE'],
+      [tenant, { consumerResidenceState: 'TX', propertyState: 'AZ' }, 'LOCATION_UNAVAILABLE'],
+      [tenant, { consumerResidenceState: 'NC' }, 'LOCATION_UNAVAILABLE'],
+      [tenant, { propertyState: 'TX' }, 'LOCATION_REQUIRED'],
+      [tenant, { propertyState: 'TX', consumerResidenceState: 'ZZ' }, 'INVALID_LOCATION'],
+      ['credit-report-dispute-request', { consumerResidenceState: 'TX' }, 'TEMPLATE_UNAVAILABLE'],
+      ['fcra-credit-bureau-written-dispute-letter', { consumerResidenceState: 'TX' }, 'TEMPLATE_UNAVAILABLE'],
+    ] as const) {
+      const args = { noticeSlug, fieldValues, sender: STAGE_EXAMPLE.sender };
+      const rest = await stagePost(new NextRequest('https://docketstamp.com/api/docket/stage', { method: 'POST', body: JSON.stringify(args) }));
+      assert.equal(rest.status, 403);
+      const denied = await rest.json();
+      assert.equal(denied.code, code);
+      assert.deepEqual(Object.keys(denied).sort(), ['code', 'details', 'error']);
+      for (const name of ['preview_docket_notice', 'stage_certified_notice']) {
+        const response = await rpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name, arguments: args } });
+        const { result } = await response.json();
+        assert.equal(result.isError, true);
+        assert.deepEqual(JSON.parse(result.content[0].text), denied);
+      }
+    }
+    assert.equal((await firestoreDb.collection('staged_drafts_v1').get()).size, before);
+  });
+
+  it('rejects conflicting links without transferring content or changing the original draft or expiry', async () => {
+    const saved = await createStagedDraft(STAGE_EXAMPLE as any);
+    assert.ok(saved.success);
+    const original = await (await read(saved.stageId)).json();
+    for (const [query, code] of [
+      ['consumerResidenceState=DC', 'RESIDENCE_STATE_CONFLICT'],
+      ['propertyState=IN', 'PROPERTY_STATE_CONFLICT'],
+      ['propertyState=CA', 'PROPERTY_STATE_CONFLICT'],
+    ]) {
+      const response = await read(saved.stageId, query);
+      assert.equal(response.status, 409);
+      assert.match(response.headers.get('cache-control')!, /no-store/);
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      const data = await response.json();
+      assert.equal(data.code, code);
+      assert.deepEqual(Object.keys(data).sort(), ['code', 'error']);
+    }
+    assert.deepEqual(await (await read(saved.stageId, 'consumerResidenceState=tx&propertyState=TX')).json(), original);
+    assert.equal(original.expiresAt, saved.expiresAt);
+    assert.equal(original.reviewUrl, saved.reviewUrl);
+    assert.equal(original.previewText, saved.previewText);
+  });
+
+  it('checks both saved sources, prompts only for absent facts and denies a blocked legacy link', async () => {
+    const stageId = 'DS-STAGE-LEGACY-SOURCES';
+    const ref = firestoreDb.collection('staged_drafts_v1').doc(stageId);
+    const record = { stageId, noticeSlug: STAGE_EXAMPLE.noticeSlug, recommendedTier: 'certified', fieldValues: { propertyState: 'TX' }, expiresAt: new Date(Date.now() + 60000).toISOString() };
+    await ref.set(record);
+    const missing = await (await read(stageId)).json();
+    assert.deepEqual(missing.details.requiredFields, ['consumerResidenceState']);
+    const resumed = await read(stageId, 'consumerResidenceState=DC');
+    assert.equal(resumed.status, 200);
+    assert.deepEqual((await resumed.json()).fieldValues, { consumerResidenceState: 'DC', propertyState: 'TX' });
+    assert.deepEqual((await ref.get()).data(), record);
+    await ref.set({ ...record, policyNexus: { propertyState: 'DC' } });
+    assert.equal((await read(stageId, 'propertyState=TX')).status, 409);
+    await ref.set({ ...record, policyNexus: { consumerResidenceState: 'NC' } });
+    assert.equal((await (await read(stageId)).json()).code, 'LOCATION_UNAVAILABLE');
+    assert.equal((await (await read(stageId, 'consumerResidenceState=TX')).json()).code, 'RESIDENCE_STATE_CONFLICT');
+    await ref.set({ ...record, expiresAt: '2001-01-01T00:00:00.000Z' });
+    assert.equal((await read(stageId)).status, 410);
   });
 });

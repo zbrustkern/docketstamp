@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Origin' };
 const CONFLICT_CODES = new Set(['STALE_REVISION','STALE_CONTENT_DIGEST','REQUEST_ID_CONFLICT']);
-const INVALID_CODES = new Set(['UNKNOWN_TEMPLATE','APPROVAL_REVIEW_INVALID','APPROVAL_EVIDENCE_INVALID','REVIEW_EVIDENCE_INVALID']);
+const INVALID_CODES = new Set(['UNKNOWN_TEMPLATE','APPROVAL_REVIEW_INVALID','APPROVAL_EVIDENCE_INVALID','REVIEW_EVIDENCE_INVALID','PROTECTED_GEOGRAPHY','PROTECTED_CREDIT_HOLD']);
 function errorResponse(error: unknown) {
   const message = error instanceof Error ? error.message : '';
   const isAccessError = error instanceof AdminAccessError;
@@ -18,7 +18,9 @@ function errorResponse(error: unknown) {
     : CONFLICT_CODES.has(code) ? 409
     : INVALID_CODES.has(code) ? 400
     : 503;
-  return NextResponse.json({ error: code, code }, { status, headers: PRIVATE_HEADERS });
+  const explanation = code === 'PROTECTED_GEOGRAPHY' ? 'This save would restore an excluded state. Geographic restrictions require a separate reviewed change to relax.'
+    : code === 'PROTECTED_CREDIT_HOLD' ? 'Credit report disputes must remain paused. Reopening requires a separate reviewed change.' : code;
+  return NextResponse.json({ error: explanation, code }, { status, headers: PRIVATE_HEADERS });
 }
 
 export async function GET(req: NextRequest) {

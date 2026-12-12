@@ -35,7 +35,7 @@ const userValues = {
   recipientCity: "Carmel",
   recipientState: "IN",
   recipientZip: "46032",
-  propertyState: "IN",
+  consumerResidenceState: "IL", propertyState: "IN",
   vacatedPremisesAddress: "77 Lake Street, Unit 5, Chicago, IL 60601",
   moveOutDate: "2026-09-01",
   depositAmount: "$1,500.00",

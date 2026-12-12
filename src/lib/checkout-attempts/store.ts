@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { firestoreDb } from '@/lib/firebase-admin';
 import type { CheckoutAttemptState } from './contract';
+import type { AvailabilityDecision } from '@/src/lib/docket/template-policy';
 import type { PaymentMode } from '@/lib/payment-mode';
 
 export interface CheckoutAttempt {
@@ -34,6 +35,7 @@ export type AttemptReservation =
   | { kind: 'created'; attempt: CheckoutAttempt }
   | { kind: 'replay'; attempt: CheckoutAttempt }
   | { kind: 'conflict' }
+  | { kind: 'unavailable'; decision: AvailabilityDecision }
   | { kind: 'active_attempt'; attempt: CheckoutAttempt };
 
 const attempts = () => firestoreDb.collection('checkout_attempts_v1');
@@ -52,11 +54,23 @@ export function createAttemptId(): string {
   return `ca_${crypto.randomBytes(16).toString('hex')}`;
 }
 
+const requestRef = (scopeId: string, requestKeyDigest: string) =>
+  idempotency().doc(sha256(`${scopeId}:${requestKeyDigest}`));
+
+/** A read-only hint for preflight. Only reserveAttempt can authorize replay. */
+export async function hasCheckoutRequest(scopeId: string, requestKeyDigest: string): Promise<boolean> {
+  return (await requestRef(scopeId, requestKeyDigest).get()).exists;
+}
+
+type CommitSnapshot = (tx: FirebaseFirestore.Transaction) => Promise<
+  { ok: true; revision: number; contentDigest: string } | { ok: false; decision: AvailabilityDecision }
+>;
+
 export async function reserveAttempt(input: Omit<CheckoutAttempt, 'state' | 'createdAt' | 'updatedAt'> & {
   scopeId: string;
-}): Promise<AttemptReservation> {
+}, commitSnapshot?: CommitSnapshot): Promise<AttemptReservation> {
   const now = Date.now();
-  const idemRef = idempotency().doc(sha256(`${input.scopeId}:${input.requestKeyDigest}`));
+  const idemRef = requestRef(input.scopeId, input.requestKeyDigest);
   // Draft lifecycle is anchored to its high-entropy capability across sign-in
   // changes, while idempotency remains bound to the verified owner scope.
   const draftRef = drafts().doc(sha256(`${input.capabilityDigest}:${input.draftId}`));
@@ -70,6 +84,7 @@ export async function reserveAttempt(input: Omit<CheckoutAttempt, 'state' | 'cre
       if (!priorAttempt.exists) throw new Error('CHECKOUT_ATTEMPT_RECORD_MISSING');
       return { kind: 'replay' as const, attempt: priorAttempt.data() as CheckoutAttempt };
     }
+    let supersededId: string | undefined;
     if (draftSnap.exists) {
       const activeId = String(draftSnap.data()?.activeAttemptId || '');
       if (activeId) {
@@ -77,13 +92,19 @@ export async function reserveAttempt(input: Omit<CheckoutAttempt, 'state' | 'cre
         if (activeSnap.exists) {
           const active = activeSnap.data() as CheckoutAttempt;
           if (!['superseded', 'cancelled'].includes(active.state)) return { kind: 'active_attempt' as const, attempt: active };
-          tx.update(attempts().doc(activeId), { supersededBy: input.attemptId, updatedAt: now });
+          supersededId = activeId;
         }
       }
     }
+    // Finish every read, including current policy, before the first write.
+    // The snapshot and reservation share one commit or leave nothing behind.
+    const snapshot = await commitSnapshot?.(tx);
+    if (snapshot && !snapshot.ok) return { kind: 'unavailable' as const, decision: snapshot.decision };
+    if (supersededId) tx.update(attempts().doc(supersededId), { supersededBy: input.attemptId, updatedAt: now });
     const { scopeId: _scopeId, ownerUid, ...attemptFields } = input;
     const attempt: CheckoutAttempt = {
       ...attemptFields,
+      ...(snapshot ? { policyRevision: snapshot.revision, templateContentDigest: snapshot.contentDigest } : {}),
       ...(ownerUid ? { ownerUid } : {}),
       state: 'creating',
       createdAt: now,

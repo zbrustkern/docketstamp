@@ -175,6 +175,16 @@
       "run_id": "2026-12-08-instagram-bio-hub",
       "approval_status": "implementation_and_staging_only",
       "updated_at": "2026-12-08T18:44:53-06:00"
+    },
+    {
+      "id": "SPRINT-0021",
+      "title": "Geographic availability and nationwide credit dispute hold",
+      "path": "docs/sprints/SPRINT-0021.md",
+      "status": "active",
+      "chapter_id": "CHAPTER-0001",
+      "run_id": "2026-12-12-availability",
+      "approval_status": "implementation_and_staging_only",
+      "updated_at": "2026-12-12T08:37:31-06:00"
     }
   ]
 }

@@ -7,11 +7,11 @@ import { isRecipientCompatibleWithLetter } from '@/src/lib/docket/chooser-routin
 import { MailTierId, PricingTierMetadata } from '@/src/lib/docket/types';
 import { getNoticeBySlug, DOCKET_PRICING_TIERS } from '@/src/lib/docket/notices';
 import { getVerifiedRecipientById } from '@/src/lib/docket/data/verified-recipients';
-import { assertNonFitnessEntity, ConflictOfInterestError } from '@/src/lib/docket/guardrails';
+import { assertNonFitnessEntity } from '@/src/lib/docket/guardrails';
 import { firestoreDb } from '@/lib/firebase-admin';
 import { recordServerBusinessEvent } from '@/lib/admin-console/measurement/store';
 import { createStagedDraftUnderPolicy, checkTemplateAvailability } from '@/lib/template-policy-store';
-import { PolicyNexus } from '@/src/lib/docket/template-policy';
+import { PolicyNexus, US_STATE_CODES } from '@/src/lib/docket/template-policy';
 
 export interface PostalAddressInput {
   name?: string;
@@ -78,9 +78,6 @@ export interface StageDraftFailure {
 
 export type StageDraftResult = StageDraftSuccess | StageDraftFailure;
 
-// In-memory cache for ultra-fast access and fallback
-const inMemoryDrafts = new Map<string, StagedDraftRecord>();
-
 const DATA_DIR = path.join(process.cwd(), '.data');
 const DRAFTS_FILE = path.join(DATA_DIR, 'staged-drafts.json');
 
@@ -88,73 +85,40 @@ function generateStageId(): string {
   return `DS-STAGE-${crypto.randomBytes(16).toString('hex').toUpperCase()}`;
 }
 
-function loadDraftsFromFile(): Map<string, StagedDraftRecord> {
-  const map = new Map<string, StagedDraftRecord>();
-  try {
-    if (fs.existsSync(DRAFTS_FILE)) {
-      const raw = fs.readFileSync(DRAFTS_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const now = Date.now();
-        for (const [key, val] of Object.entries(parsed)) {
-          const record = val as StagedDraftRecord;
-          // Only load unexpired records
-          if (record && record.expiresAt && new Date(record.expiresAt).getTime() > now) {
-            map.set(key, record);
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.error('[stage-store] Could not read staged drafts file, using in-memory store:', err);
-  }
-  return map;
-}
-
-export async function getStagedDraft(stageId: string): Promise<StagedDraftRecord | null> {
-  if (!/^DS-STAGE-[A-Za-z0-9_-]{6,128}$/.test(stageId)) return null;
-
-  const now = Date.now();
-
-  let record = inMemoryDrafts.get(stageId);
-
-  if (!record) {
-    const snap = await firestoreDb.collection('staged_drafts_v1').doc(stageId).get();
-    if (snap.exists) record = snap.data() as StagedDraftRecord;
-    if (record) {
-      inMemoryDrafts.set(stageId, record);
-    }
-  }
-
-  // Read legacy file drafts during migration; new writes never fall back to process-local storage.
-  if (!record) record = loadDraftsFromFile().get(stageId);
-
-  if (!record) return null;
-
-  // Check TTL (7-day expiration)
-  if (!Number.isFinite(Date.parse(record.expiresAt)) || Date.parse(record.expiresAt) <= now) {
-    inMemoryDrafts.delete(stageId);
-    return null;
-  }
-
-  return record;
+async function readSavedDraft(stageId: string): Promise<StagedDraftRecord | undefined> {
+  if (!/^DS-STAGE-[A-Za-z0-9_-]{6,128}$/.test(stageId)) return;
+  const snap = await firestoreDb.collection('staged_drafts_v1').doc(stageId).get();
+  if (snap.exists) return snap.data() as StagedDraftRecord;
+  // Local migration only. Never fall back on a failed durable read.
+  if (fs.existsSync(DRAFTS_FILE)) return JSON.parse(fs.readFileSync(DRAFTS_FILE, 'utf-8'))?.[stageId];
 }
 
 export async function retrieveStagedDraft(stageId: string, suppliedNexus: PolicyNexus = {}) {
-  const draft = await getStagedDraft(stageId);
-  if (!draft) return { ok: false as const, status: 404, code: 'NOT_FOUND', error: 'Staged draft not found or expired.' };
-  const storedNexus = draft.policyNexus || {};
-  const storedResidence = typeof draft.fieldValues?.consumerResidenceState === 'string'
-    ? draft.fieldValues.consumerResidenceState : storedNexus.consumerResidenceState;
-  const storedProperty = typeof draft.fieldValues?.propertyState === 'string' ? draft.fieldValues.propertyState : storedNexus.propertyState;
-  const incomingProperty = suppliedNexus.propertyState;
-  if (storedProperty && incomingProperty && storedProperty.trim().toUpperCase() !== incomingProperty.trim().toUpperCase()) {
-    return { ok: false as const, status: 400, code: 'PROPERTY_STATE_CONFLICT', error: 'The property state conflicts with the staged notice. Start a new draft to change the property.' };
+  const draft = await readSavedDraft(stageId);
+  if (!draft || draft.stageId !== stageId || !Number.isFinite(Date.parse(draft.expiresAt))) {
+    return { ok: false as const, status: 404, code: 'NOT_FOUND', error: 'We couldn’t find this saved draft.' };
   }
-  const nexus: PolicyNexus = {
-    consumerResidenceState: suppliedNexus.consumerResidenceState || storedResidence,
-    propertyState: storedProperty || incomingProperty || storedNexus.propertyState,
-  };
+  if (Date.parse(draft.expiresAt) <= Date.now()) {
+    return { ok: false as const, status: 410, code: 'EXPIRED', error: 'This review link has expired. Start a new draft.' };
+  }
+
+  // Reconcile each declaration independently. Incoming values can fill legacy
+  // gaps, but cannot replace either saved fact or repair an inconsistent link.
+  const nexus: PolicyNexus = {};
+  for (const key of ['consumerResidenceState', 'propertyState'] as const) {
+    const saved = [draft.fieldValues?.[key], draft.policyNexus?.[key]]
+      .map(value => typeof value === 'string' ? value.trim().toUpperCase() : value)
+      .filter(value => value != null && value !== '');
+    const incoming = suppliedNexus[key]?.trim().toUpperCase();
+    if (saved.some(value => !US_STATE_CODES.includes(value) || value !== saved[0] || (incoming && value !== incoming))) {
+      return {
+        ok: false as const, status: 409,
+        code: key === 'propertyState' ? 'PROPERTY_STATE_CONFLICT' : 'RESIDENCE_STATE_CONFLICT',
+        error: 'These locations don’t match the saved draft. Start a new draft to change them. Your original link is unchanged.',
+      };
+    }
+    if (saved.length || incoming) nexus[key] = saved[0] || incoming;
+  }
   const canonicalSlug = getNoticeBySlug(draft.noticeSlug)?.slug || draft.noticeSlug;
   const check = await checkTemplateAvailability(canonicalSlug, nexus);
   if (!check.decision.allowed) return { ok: false as const, status: 403, code: check.decision.code, error: check.decision.message, details: { requiredFields: check.decision.requiredFields } };
@@ -169,6 +133,11 @@ export async function retrieveStagedDraft(stageId: string, suppliedNexus: Policy
   return { ok: true as const, draft: { ...draft, ...preview, noticeSlug: canonicalSlug, fieldValues, policyNexus: nexus } };
 }
 
+/** Compatibility helper. Never expose an unchecked stored row. */
+export async function getStagedDraft(stageId: string): Promise<StagedDraftRecord | null> {
+  const result = await retrieveStagedDraft(stageId);
+  return result.ok ? result.draft : null;
+}
 
 function failure(code: string, error: string, status = 400, details?: unknown): StageDraftFailure {
   return { success: false, status, code, error, ...(details ? { details } : {}) };
@@ -231,7 +200,6 @@ export async function createStagedDraft(body: StageDraftRequest): Promise<StageD
     record.policyRevision = stored.revision;
     record.templateContentDigest = stored.contentDigest;
     record.policyDecisionAt = createdAt;
-    inMemoryDrafts.set(stageId, record);
   } catch { return failure('STORAGE_UNAVAILABLE', 'Draft could not be saved for resume. Please retry.', 503); }
   try { await recordServerBusinessEvent({ eventName: 'stage_created', idempotencyKey: `stage-created:${stageId}`, noticeId: notice.slug, classification: 'unresolved' }); } catch { /* observational only */ }
   return { success: true, ...preview, stageId, noticeSlug: notice.slug, reviewUrl, expiresAt, draft: record };

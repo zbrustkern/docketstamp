@@ -182,7 +182,7 @@ test('idempotent lock replay with a missing order stays busy and never cancels a
       userValues: {
         senderFullName: 'Taylor Morgan',
         recipientFormalName: 'Example Property Group',
-        propertyState: 'IN',
+        consumerResidenceState: 'IL', propertyState: 'IN',
         vacatedPremisesAddress: '88 Rental Lane',
         rentalPropertyCity: 'Carmel',
         rentalPropertyZip: '46032',

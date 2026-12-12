@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { US_STATE_CODES } from "@/src/lib/docket/template-policy";
+import { US_STATE_CODES, CREDIT_HOLD_SLUG, GEOGRAPHIC_AVAILABILITY_MESSAGE, effectiveAllowedStates, withGeographicExclusions } from "@/src/lib/docket/template-policy";
 import type {
   AdminTemplateCatalogEntry,
   AdminTemplatesResponse,
@@ -38,6 +38,14 @@ function describeGeoRule(rule: GeoRule): string {
   if (rule.mode === "all") return "all jurisdictions";
   const states = rule.states.length ? rule.states.join(", ") : "none";
   return rule.mode === "allowlist" ? `only ${states}` : `all except ${states}`;
+}
+
+function coverageSummary(entry: AdminTemplateCatalogEntry, global: GlobalTemplatePolicy, settings: TemplateSettings = entry.policy): string {
+  const residence = effectiveAllowedStates([global.residence, settings.residence]);
+  const property = entry.category === "tenant" ? effectiveAllowedStates([global.property, settings.property]) : null;
+  const held = !global.enabled || !settings.enabled || entry.policy.review.status === "hold" ||
+    ((global.requireCurrentReview || settings.requireCurrentReview) && !entry.reviewCurrent);
+  return `${held ? "Paused / review required" : residence.length && (!property || property.length) ? "Available subject to declarations" : "Unavailable"}; residence ${residence.length}/51 (${residence.join(", ") || "none"})${property ? `; property ${property.length}/51 (${property.join(", ") || "none"})` : ""}`;
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -202,6 +210,7 @@ export function TemplateGovernancePanel() {
       });
       setReviewDraft(null);
       setRecordReview(false);
+      return payload;
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Template policy is unavailable.");
     } finally {
@@ -300,6 +309,14 @@ export function TemplateGovernancePanel() {
     void submit(body, `Proposed global change at revision ${data.policy.revision}: service ${globalDraft.enabled ? "enabled" : "held"}; current review ${globalDraft.requireCurrentReview ? "required" : "not required"}; residence ${describeGeoRule(globalDraft.residence)}; property/matter ${describeGeoRule(globalDraft.property)}. Apply this to new preparation/staging and locks committed after the update? Locks committed first remain unchanged and may continue through payment and dispatch.`);
   };
 
+  const prepareGeographicProposal = async () => {
+    // Reload first so the proposal preserves every fresh pause, review and rule.
+    const fresh = await reload();
+    if (!fresh) return;
+    setGlobalDraft({ ...clone(fresh.policy.global), residence: withGeographicExclusions(fresh.policy.global.residence), property: withGeographicExclusions(fresh.policy.global.property) });
+    setSaveNotice("Geographic proposal prepared from the current policy. Review both dimensions and credit status, enter a reason, then save the global policy.");
+  };
+
   const saveTemplate = () => {
     if (!data || !selected || !templateDraft) return;
     const body: MutationBody = { action: "set_template", slug: selected.slug, expectedRevision: data.policy.revision, expectedContentDigest: selected.contentDigest, reason: reason.trim(), settings: templateDraft };
@@ -331,6 +348,10 @@ export function TemplateGovernancePanel() {
 
       <section className={card} aria-labelledby="global-policy-heading">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 id="global-policy-heading" className="text-base font-bold">Global availability</h2><p className="mt-1 text-xs text-stone-600">A global restriction cannot be overridden by a template rule.</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold">Effective for all templates</span></div>
+        <p className="mt-3 text-sm text-stone-700">{GEOGRAPHIC_AVAILABILITY_MESSAGE}</p>
+        <p className="mt-2 text-xs text-stone-600">Credit report disputes: {data.policy.templates[CREDIT_HOLD_SLUG]?.enabled === false ? "paused" : "pause required before rollout"}. Ordinary saves cannot reopen credit or restore an excluded state. Emergency pauses remain available.</p>
+        <button type="button" className={`${button} mt-3`} disabled={!canWrite || saving || loading || Boolean(pending)} onClick={() => void prepareGeographicProposal()}>Reload and prepare geographic exclusions</button>
+        <details className="mt-3 rounded-xl border border-stone-200 p-3"><summary className="cursor-pointer text-sm font-semibold">Current and proposed effective coverage</summary><p className="mt-2 text-xs text-stone-600">Global proposal only. Existing template pauses, review requirements, sources and digests are preserved. Counts include DC and do not indicate legal clearance.</p><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Letter</th><th className="p-2">Current</th><th className="p-2">Proposed global policy</th></tr></thead><tbody>{data.templates.map(entry => <tr key={entry.slug} className="border-t border-stone-200"><th className="p-2 align-top">{entry.title}</th><td className="p-2 align-top">{coverageSummary(entry, data.policy.global)}</td><td className="p-2 align-top">{coverageSummary(entry, globalDraft)}</td></tr>)}</tbody></table></div></details>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="flex min-h-11 items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-stone-900" checked={globalDraft.enabled} disabled={!canWrite || saving} onChange={(event) => setGlobalDraft({ ...globalDraft, enabled: event.target.checked })} /><span><strong>Service enabled</strong><span className="mt-0.5 block text-xs text-stone-600">Turn off to hold all new template preparation and locks.</span></span></label>
           <label className="flex min-h-11 items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-stone-900" checked={globalDraft.requireCurrentReview} disabled={!canWrite || saving} onChange={(event) => setGlobalDraft({ ...globalDraft, requireCurrentReview: event.target.checked })} /><span><strong>Require current review</strong><span className="mt-0.5 block text-xs text-stone-600">Blocks templates without an approved, current review record.</span></span></label>
@@ -359,6 +380,8 @@ export function TemplateGovernancePanel() {
           <section className={card}>
             <h2 className="text-base font-bold">Template availability and review</h2>
             <p className="mt-1 text-xs leading-5 text-stone-600">Approval is a recorded review status; it never enables a paused template or certifies legal suitability.</p>
+            <p className="mt-2 text-xs text-stone-600">Current coverage: {coverageSummary(selected, data.policy.global)}</p>
+            <p className="mt-1 text-xs text-stone-600">Proposed template coverage: {coverageSummary(selected, data.policy.global, templateDraft)}. Any review update is validated separately when saved.</p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="flex items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-stone-900" checked={templateDraft.enabled} disabled={!canWrite || saving} onChange={(event) => setTemplateDraft({ ...templateDraft, enabled: event.target.checked })} /><span><strong>Template enabled</strong><span className="mt-0.5 block text-xs text-stone-600">Allow new work when all other policy checks pass.</span></span></label><label className="flex items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-stone-900" checked={templateDraft.requireCurrentReview} disabled={!canWrite || saving} onChange={(event) => setTemplateDraft({ ...templateDraft, requireCurrentReview: event.target.checked })} /><span><strong>Require current review</strong><span className="mt-0.5 block text-xs text-stone-600">Blocks unreviewed, stale, or expired records for this template.</span></span></label></div>
             <div className="mt-4 grid gap-3 lg:grid-cols-2"><GeoRuleEditor key={`template-residence:${selectedSlug}:${editorResetEpoch}`} idPrefix="template-residence" validationKey={`template-residence:${selectedSlug}`} onValidityChange={updateGeoValidity} title="Consumer residence" description="Required only when this rule restricts jurisdictions." rule={templateDraft.residence} disabled={!canWrite || saving} onChange={(residence) => setTemplateDraft({ ...templateDraft, residence })} /><GeoRuleEditor key={`template-property:${selectedSlug}:${editorResetEpoch}`} idPrefix="template-property" validationKey={`template-property:${selectedSlug}`} onValidityChange={updateGeoValidity} title="Property / matter state" description={selected.category === "tenant" ? "Applies to the tenant property state, never the recipient's mailing state." : "Only enforced for tenant templates."} rule={templateDraft.property} disabled={!canWrite || saving || selected.category !== "tenant"} onChange={(property) => setTemplateDraft({ ...templateDraft, property })} /></div>
             <div className="mt-4"><SourceEditor sources={templateDraft.sources} disabled={!canWrite || saving} onChange={(sources) => setTemplateDraft({ ...templateDraft, sources })} /></div>

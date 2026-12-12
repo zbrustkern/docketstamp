@@ -4,6 +4,7 @@ import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useTemplateAvailability } from '@/src/hooks/useTemplateAvailability';
+import { CoverageNotice } from './GeographicAvailability';
 import {
   Search,
   Building2,
@@ -40,15 +41,27 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
     return isFitnessEntity(trimmed);
   }, [searchQuery]);
 
+  const listedRecipients = useMemo(() => VERIFIED_RECIPIENTS.filter(recipient =>
+    resolveRecipientCompatibility(recipient).compatibleSlugs.some(slug => availableSlugs.has(slug))
+  ), [availableSlugs]);
+  const directorySlugs = useMemo(() => new Set(listedRecipients.flatMap(recipient =>
+    resolveRecipientCompatibility(recipient).compatibleSlugs
+  )), [listedRecipients]);
+  const categories = COMPANY_DIRECTORY_CATEGORIES.map(category => ({
+    ...category,
+    count: listedRecipients.filter(recipient => category.id === 'all' || recipient.category === category.id).length,
+  })).filter(category => category.count > 0);
+  const activeCategory = categories.some(category => category.id === selectedCategory) ? selectedCategory : 'all';
+
   // Filter recipients
   const filteredRecipients = useMemo(() => {
     if (isFitnessBlocked) return [];
 
-    let list = VERIFIED_RECIPIENTS.filter(recipient => resolveRecipientCompatibility(recipient).compatibleSlugs.some(slug => availableSlugs.has(slug)));
+    let list = listedRecipients;
 
     // Filter by category
-    if (selectedCategory !== 'all') {
-      list = list.filter((r) => r.category === selectedCategory);
+    if (activeCategory !== 'all') {
+      list = list.filter((r) => r.category === activeCategory);
     }
 
     // Filter by search query
@@ -66,7 +79,7 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
     }
 
     return list;
-  }, [searchQuery, selectedCategory, isFitnessBlocked, availableSlugs]);
+  }, [searchQuery, activeCategory, isFitnessBlocked, listedRecipients]);
 
   const handleReset = () => {
     setSearchQuery('');
@@ -107,6 +120,8 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
             Confirm the recipient and address before use; directory entries are not
             USPS verification or confirmation that a notice meets a legal procedure.
           </p>
+          <CoverageNotice templates={availability.data?.templates.filter(entry => directorySlugs.has(entry.slug)) ?? []}
+            className="mt-3 text-sm leading-relaxed text-sky-200" />
         </div>
 
         {availability.error && <div role="alert" className="mt-5 rounded border border-amber-700 p-4">{availability.error}<button onClick={availability.refresh} className="ml-3 underline">Try again</button></div>}
@@ -137,8 +152,8 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
 
           {/* Category Filter Pills */}
           <div className="flex flex-wrap gap-2 pt-1" role="tablist" aria-label="Recipient categories">
-            {COMPANY_DIRECTORY_CATEGORIES.map((cat) => {
-              const isSelected = selectedCategory === cat.id;
+            {categories.map((cat) => {
+              const isSelected = activeCategory === cat.id;
               return (
                 <button
                   key={cat.id}
@@ -198,7 +213,10 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
         )}
 
         {/* Zero Results State */}
-        {!isFitnessBlocked && filteredRecipients.length === 0 && (
+        {!availability.error && !isFitnessBlocked && !listedRecipients.length && (
+          <p role="status" className="mt-8 text-sm text-slate-300">{availability.loading ? 'Checking availability…' : 'No pre-addressed recipients are currently available.'}</p>
+        )}
+        {!isFitnessBlocked && listedRecipients.length > 0 && filteredRecipients.length === 0 && (
           <div className="mt-10 p-8 text-center bg-slate-900/40 border border-slate-800 rounded-xl max-w-xl mx-auto">
             <Building2 className="w-8 h-8 text-slate-500 mx-auto mb-2" />
             <h3 className="text-base font-semibold text-white">
@@ -215,7 +233,7 @@ export function CompanyDirectoryClient({ initialAvailability }: { initialAvailab
               className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700 transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Reset filters and view all 38 recipients
+              Reset filters and view all available recipients
             </button>
           </div>
         )}

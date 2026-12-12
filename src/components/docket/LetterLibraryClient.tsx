@@ -1,5 +1,7 @@
 'use client';
-import { getPubliclyEligibleSlugs, type PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
+import type { PublicAvailabilityResponse } from '@/src/lib/docket/template-policy';
+import React from 'react';
+import { CoverageNotice } from './GeographicAvailability';
 
 import Link from 'next/link';
 import { getSendJobByNoticeSlug } from '@/src/lib/docket/send-jobs';
@@ -48,9 +50,7 @@ export function LetterLibraryClient({ initialAvailability }: { initialAvailabili
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
             Select a supported letter, complete its form, review and sign it, then pay. DocketStamp prepares and mails the letter using an available USPS service.
           </p>
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">
-            Some letters may require additional information or a location check during preparation.
-          </p>
+          <CoverageNotice templates={availability.data?.templates ?? []} className="mt-3 text-sm leading-relaxed text-sky-200" />
         </section>
 
         <section className="mt-10 sm:mt-14" aria-labelledby="letters-heading">

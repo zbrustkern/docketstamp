@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react';
 import type { NoticeTemplateDefinition, MailTierId } from '@/lib/docket/types';
 import { fetchTemplateAvailability } from '@/src/lib/docket/availability-client';
-import { evaluateTemplateAvailability } from '@/src/lib/docket/template-policy';
+import { evaluateTemplateAvailability, type PolicyNexus } from '@/src/lib/docket/template-policy';
+import { LOCATION_PROPERTIES } from '@/lib/docket/agent-contract';
 import { getVerifiedRecipientById } from '@/lib/docket/data/verified-recipients';
 import { resolveRecipientCompatibility } from '@/lib/docket/chooser-routing';
 import { assertNonFitnessEntity } from '@/lib/docket/guardrails';
@@ -20,6 +21,10 @@ export interface WorkspaceTools {
   onRecommendTier: (tier: MailTierId) => void;
   onReceiptEmailChange: (email: string) => void;
   canEdit: boolean;
+  canPreview?: boolean;
+  savedLink?: PolicyNexus;
+  stageIssue?: string;
+  missingStageLocations?: string[];
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -31,6 +36,7 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
   const keys = supportedDraftFields(notice);
   const properties = Object.fromEntries([...keys].map(key => {
     const field = notice.fields.find(item => item.key === key);
+    if (key === 'consumerResidenceState' || key === 'propertyState') return [key, LOCATION_PROPERTIES[key]];
     return [key, { type: 'string', description: field?.label || key,
       ...(field?.options?.length ? { enum: field.options.map(option => option.value) } : {}) }];
   }));
@@ -52,7 +58,7 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
       if (!keys.has(key) || typeof value !== 'string' || value.length > 1000) {
         return { success: false, code: 'INVALID_FIELD', field: key };
       }
-      updates[key] = value;
+      updates[key] = Object.hasOwn(LOCATION_PROPERTIES, key) ? value.trim().toUpperCase() : value;
     }
     if (tier !== undefined && (typeof tier !== 'string' || !Object.hasOwn(DOCKET_PRICING_TIERS, tier))) {
       return { success: false, code: 'INVALID_TIER' };
@@ -79,6 +85,18 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
     }
     const initial = current();
     if (!initial.canEdit) return { success: false, code: 'RETURN_TO_DETAILS' };
+    for (const key of ['consumerResidenceState', 'propertyState'] as const) {
+      if (initial.savedLink?.[key] && key in updates && updates[key] !== initial.savedLink[key]) {
+        return { success: false, code: key === 'propertyState' ? 'PROPERTY_STATE_CONFLICT' : 'RESIDENCE_STATE_CONFLICT', nextAction: 'start_fresh' };
+      }
+    }
+    // A legacy link can need just one explicit declaration. The other state, if
+    // saved, is deliberately withheld until the server rechecks the entire pair.
+    const fillingLegacy = initial.stageIssue === 'location';
+    if (fillingLegacy && (!Object.keys(updates).length || tier || receiptEmail || recipientId ||
+      Object.keys(updates).some(key => !initial.missingStageLocations?.includes(key)))) {
+      return { success: false, code: 'LOCATION_REQUIRED', requiredFields: initial.missingStageLocations };
+    }
     const merged = { ...initial.currentValues, ...updates };
     try {
       assertNonFitnessEntity(merged);
@@ -86,9 +104,9 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
       return { success: false, code: 'CONFLICT_OF_INTEREST' };
     }
     const decision = await availability(merged);
-    if (!decision.allowed) return { ...decision, success: false };
+    if (!decision.allowed && !(fillingLegacy && decision.code === 'LOCATION_REQUIRED')) return { ...decision, success: false };
     const latest = current();
-    if (!latest.canEdit || initial.currentValues !== latest.currentValues || signal.aborted) {
+    if (!latest.canEdit || initial.stageIssue !== latest.stageIssue || initial.currentValues !== latest.currentValues || signal.aborted) {
       return { success: false, code: 'DRAFT_CHANGED' };
     }
     if (tier) latest.onSelectTier(tier as MailTierId);
@@ -123,7 +141,7 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
     tool('get_docket_preview', 'Read the current letter and mailing total in USD cents.', empty, async () => {
       const workspace = current();
       const decision = await availability(workspace.currentValues);
-      if (!decision.allowed || workspace.currentValues !== current().currentValues) return { success: false, availability: decision };
+      if (workspace.canPreview === false || current().canPreview === false || !decision.allowed || workspace.currentValues !== current().currentValues) return { success: false, availability: decision };
       assertNonFitnessEntity(workspace.currentValues);
       return { success: true, ...current().getPreview() };
     }),
@@ -135,8 +153,9 @@ export function createWorkspaceTools(current: () => WorkspaceTools, signal: Abor
       if (latest.currentValues !== workspace.currentValues || signal.aborted) {
         return { success: false, code: 'DRAFT_CHANGED', nextAction: 'refresh_status' };
       }
-      return { ...latest.getStatus(), availability: decision,
-        ...(!decision.allowed ? { nextAction: decision.code } : {}) };
+      if (latest.stageIssue) return { success: false, nextAction: latest.stageIssue, availability: decision, missingRequiredFields: latest.missingStageLocations };
+      if (!decision.allowed) return { success: false, nextAction: decision.code, availability: decision, missingRequiredFields: decision.requiredFields };
+      return { ...latest.getStatus(), availability: decision };
     }),
   ];
 }

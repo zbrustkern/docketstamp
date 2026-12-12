@@ -21,10 +21,10 @@ test('all enabled gives nine jobs, each withdrawal removes same public offer and
     assert.equal(SEND_JOBS.filter(j=>getPubliclyEligibleSlugs(data).includes(j.noticeSlug)).length,8);
   }
 });
-test('residence, property, empty allowlist, expired review and read errors fail closed',()=>{
+test('partial geography remains discoverable while empty coverage, expired review and read errors fail closed',()=>{
   const entry=entries()[0];
-  assert.equal(isPublicTemplateEligible({...entry,residenceRules:[{mode:'allowlist',states:['CA']}]}),false);
-  assert.equal(isPublicTemplateEligible({...entry,propertyRules:[{mode:'blocklist',states:['TX']}]}),false);
+  assert.equal(isPublicTemplateEligible({...entry,residenceRules:[{mode:'allowlist',states:['CA']}]}),true);
+  assert.equal(isPublicTemplateEligible({...entry,propertyRules:[{mode:'blocklist',states:['TX']}]}),true);
   assert.equal(isPublicTemplateEligible({...entry,residenceRules:[{mode:'allowlist',states:[]}]}),false);
   assert.equal(isPublicTemplateEligible({...entry,available:false,reasonCode:'REVIEW_EXPIRED'}),false);
   assert.deepEqual(getPubliclyEligibleSlugs(null),[]);

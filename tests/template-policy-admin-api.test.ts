@@ -29,12 +29,13 @@ test('admin template API enforces access/origin, CAS, and same-request replay', 
   assert.equal(forbidden.status, 403);
   delete process.env.ADMIN_ROLE_ASSIGNMENTS;
   const initial = await GET(request());
-  assert.equal((await initial.json()).canManage, true);
+  const initialData = await initial.json();
+  assert.equal(initialData.canManage, true);
 
   const runId = Date.now().toString();
   const mutation = {
     action: 'set_global', requestId: `admin-policy-${runId}`, reason: 'Test global pause toggling.', expectedRevision: 0,
-    global: { enabled: false, requireCurrentReview: false, residence: { mode: 'all', states: [] }, property: { mode: 'all', states: [] } },
+    global: { ...initialData.policy.global, enabled: false },
   };
   assert.equal((await POST(request('POST', mutation, 'https://evil.example'))).status, 403);
   const saved = await POST(request('POST', mutation));
@@ -50,6 +51,27 @@ test('admin template API enforces access/origin, CAS, and same-request replay', 
   assert.equal((await POST(request('POST', { ...mutation, reason: 'Conflicting replay.' }))).status, 409);
   assert.equal((await POST(request('POST', { ...mutation, requestId: `admin-policy-stale-${runId}`, expectedRevision: 0 }))).status, 409);
   assert.equal((await POST(request('POST', { ...mutation, requestId: `admin-policy-invalid-${runId}`, expectedRevision: 1, global: { ...mutation.global, residence: { mode: 'allowlist', states: ['ZZ'] } } }))).status, 400);
+
+  const auditCount = (await firestoreDb.collection('template_policy_audit_v1').get()).size;
+  for (const dimension of ['residence', 'property']) {
+    const weakened = await POST(request('POST', {
+      ...mutation, requestId: `admin-policy-weaken-${dimension}-${runId}`, expectedRevision: 1,
+      global: { ...mutation.global, [dimension]: { mode: 'all', states: [] } },
+    }));
+    assert.equal(weakened.status, 400);
+    assert.equal((await weakened.json()).code, 'PROTECTED_GEOGRAPHY');
+  }
+  const credit = initialData.templates.find((entry: any) => entry.slug === 'credit-report-dispute-request');
+  const { review: _review, ...settings } = credit.policy;
+  const reopen = await POST(request('POST', {
+    action: 'set_template', requestId: `admin-credit-reopen-${runId}`, expectedRevision: 1,
+    reason: 'Attempt to reopen protected credit.', slug: credit.slug, expectedContentDigest: credit.contentDigest,
+    settings: { ...settings, enabled: true },
+  }));
+  assert.equal(reopen.status, 400);
+  assert.equal((await reopen.json()).code, 'PROTECTED_CREDIT_HOLD');
+  assert.equal((await firestoreDb.collection('template_policy_audit_v1').get()).size, auditCount);
+  assert.equal((await (await GET(request())).json()).policy.revision, 1);
 
   await firestoreDb.collection('template_availability_v1').doc('policy_staging').set({ poisoned: 'Firebase internal diagnostic fixture' });
   const unavailable = await GET(request());
