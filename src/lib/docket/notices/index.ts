@@ -82,7 +82,7 @@ for (const notice of ALL_DOCUMENT_TEMPLATES) {
 }
 
 /**
- * Returns all active document templates.
+ * Returns every compiled template. Apply current policy before listing or preparing letters.
  */
 export function getAllNotices(): NoticeTemplateDefinition[] {
   return ALL_DOCUMENT_TEMPLATES;

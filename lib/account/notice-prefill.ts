@@ -80,7 +80,7 @@ export async function stageNoticePrefill(
     zip: address.zip,
   });
   const payload = {
-    // Send the cartridge's canonical key at this boundary even when a legacy
+    // Send the template’s canonical slug at this boundary even when a legacy
     // URL alias was supplied by the account UI.
     noticeSlug: canonicalSlug,
     ...(recipient ? { customRecipient: postalAddress(recipient) } : {}),

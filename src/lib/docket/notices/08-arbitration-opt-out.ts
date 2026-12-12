@@ -1,5 +1,5 @@
 /**
- * Cartridge 08: Arbitration Terms and Opt-Out Procedure Request
+ * Template 08: Arbitration Terms and Opt-Out Procedure Request
  * Invariant 1: Strictly enforces assertNonFitnessEntity() on corporate recipient.
  */
 

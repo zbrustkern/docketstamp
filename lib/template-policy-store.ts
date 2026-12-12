@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { firestoreDb, sanitizeFirestoreData } from '@/lib/firebase-admin';
 import { appendServerBusinessEvent, type ServerBusinessEventInput } from '@/lib/admin-console/measurement/server-events';
-import { ALL_NOTICE_CARTRIDGES } from '@/src/lib/docket/notices';
+import { ALL_DOCUMENT_TEMPLATES } from '@/src/lib/docket/notices';
 import { STATE_STATUTES } from '@/src/lib/docket/data/state-statutes';
 import { UPL_COMPLIANCE_FOOTER_TEXT } from '@/src/lib/docket/guardrails';
 import {
@@ -84,7 +84,7 @@ function schemaFingerprint(schema: any): unknown {
   return { type: def.typeName || def.type || 'unknown', checks, values, nested };
 }
 
-export function getNoticeContentDigest(notice: (typeof ALL_NOTICE_CARTRIDGES)[number]): string {
+export function getNoticeContentDigest(notice: (typeof ALL_DOCUMENT_TEMPLATES)[number]): string {
   const shape = (notice.zodSchema as any)?._def?.shape;
   const schemaShape = typeof shape === 'function' ? shape() : shape || {};
   const meaningfulDefinition = {
@@ -169,7 +169,7 @@ function validHttpUrl(value: string): boolean {
 
 function defaultDocument(environment: TemplatePolicyDocument['environment']): TemplatePolicyDocument {
   const templates: Record<string, TemplatePolicy> = {};
-  for (const notice of ALL_NOTICE_CARTRIDGES) templates[notice.slug] = MIGRATION_ENABLED_SLUGS.has(notice.slug) && notice.slug !== CREDIT_HOLD_SLUG ? defaultTemplate() : futureTemplate();
+  for (const notice of ALL_DOCUMENT_TEMPLATES) templates[notice.slug] = MIGRATION_ENABLED_SLUGS.has(notice.slug) && notice.slug !== CREDIT_HOLD_SLUG ? defaultTemplate() : futureTemplate();
   return { schemaVersion: 1, revision: 0, environment, global: structuredClone(DEFAULT_GLOBAL), templates, updatedAt: null, updatedBy: null };
 }
 
@@ -186,7 +186,7 @@ function assertProtectedPolicyChange(before: TemplatePolicyDocument, after: Temp
   };
   protects([before.global.residence], [after.global.residence]);
   protects([before.global.property], [after.global.property]);
-  for (const notice of ALL_NOTICE_CARTRIDGES) {
+  for (const notice of ALL_DOCUMENT_TEMPLATES) {
     const previous = before.templates[notice.slug] || futureTemplate();
     const proposed = after.templates[notice.slug] || futureTemplate();
     protects([before.global.residence, previous.residence], [after.global.residence, proposed.residence]);
@@ -196,7 +196,7 @@ function assertProtectedPolicyChange(before: TemplatePolicyDocument, after: Temp
   const creditAfter = after.templates[CREDIT_HOLD_SLUG];
   if (creditAfter?.enabled && (!creditBefore?.enabled ||
       (creditBefore.review.status === 'hold' && creditAfter.review.status !== 'hold'))) throw new Error('PROTECTED_CREDIT_HOLD');
-  const creditNotice = ALL_NOTICE_CARTRIDGES.find(notice => notice.slug === CREDIT_HOLD_SLUG);
+  const creditNotice = ALL_DOCUMENT_TEMPLATES.find(notice => notice.slug === CREDIT_HOLD_SLUG);
   if (creditNotice && !isPublicTemplateEligible(policyToPublicEntry(creditNotice, before)) && isPublicTemplateEligible(policyToPublicEntry(creditNotice, after))) {
     throw new Error('PROTECTED_CREDIT_HOLD');
   }
@@ -223,7 +223,7 @@ function mergeDocument(input: TemplatePolicyDocument): TemplatePolicyDocument {
   const templates = { ...input.templates };
   // Only a wholly absent policy gets migration defaults. Missing entries in a
   // saved policy must not silently restore a previously paused template.
-  for (const notice of ALL_NOTICE_CARTRIDGES) if (!templates[notice.slug]) templates[notice.slug] = futureTemplate();
+  for (const notice of ALL_DOCUMENT_TEMPLATES) if (!templates[notice.slug]) templates[notice.slug] = futureTemplate();
   return { ...input, templates };
 }
 
@@ -234,7 +234,7 @@ function isReviewCurrent(policy: TemplatePolicy, digest: string, now = Date.now(
   return Date.parse(review.reviewedAt) <= now && Date.parse(review.reviewBy) > now;
 }
 
-export function policyToPublicEntry(notice: (typeof ALL_NOTICE_CARTRIDGES)[number], document: TemplatePolicyDocument, now = Date.now()): PublicTemplateAvailability {
+export function policyToPublicEntry(notice: (typeof ALL_DOCUMENT_TEMPLATES)[number], document: TemplatePolicyDocument, now = Date.now()): PublicTemplateAvailability {
   const digest = getNoticeContentDigest(notice);
   const currentPolicy = document.templates[notice.slug] || futureTemplate();
   const residenceRules = [document.global.residence, currentPolicy.residence];
@@ -254,7 +254,7 @@ export function policyToPublicEntry(notice: (typeof ALL_NOTICE_CARTRIDGES)[numbe
 }
 
 export function evaluatePolicy(document: TemplatePolicyDocument, slug: string, nexus: PolicyNexus): AvailabilityDecision {
-  const notice = ALL_NOTICE_CARTRIDGES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
+  const notice = ALL_DOCUMENT_TEMPLATES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
   if (!notice) return { allowed: false, code: 'TEMPLATE_NOT_FOUND', message: 'This notice is not currently available.', requiredFields: [] };
   return evaluateTemplateAvailability(policyToPublicEntry(notice, document), nexus);
 }
@@ -274,12 +274,12 @@ export async function getPolicyDocument(): Promise<TemplatePolicyDocument> {
 
 export async function getPublicTemplateAvailability(): Promise<PublicAvailabilityResponse> {
   const policy = await getPolicyDocument();
-  return { revision: policy.revision, templates: ALL_NOTICE_CARTRIDGES.map((notice) => policyToPublicEntry(notice, policy)) };
+  return { revision: policy.revision, templates: ALL_DOCUMENT_TEMPLATES.map((notice) => policyToPublicEntry(notice, policy)) };
 }
 
 export async function getAdminTemplatesResponse(canManage: boolean): Promise<AdminTemplatesResponse> {
   const policy = await getPolicyDocument();
-  const templates: AdminTemplateCatalogEntry[] = ALL_NOTICE_CARTRIDGES.map((notice) => {
+  const templates: AdminTemplateCatalogEntry[] = ALL_DOCUMENT_TEMPLATES.map((notice) => {
     const contentDigest = getNoticeContentDigest(notice);
     const templatePolicy = policy.templates[notice.slug] || futureTemplate();
     const availability = policyToPublicEntry(notice, policy);
@@ -306,7 +306,7 @@ export async function getAdminTemplatesResponse(canManage: boolean): Promise<Adm
 
 export async function checkTemplateAvailability(slug: string, nexus: PolicyNexus): Promise<{ decision: AvailabilityDecision; revision: number; contentDigest: string }> {
   const policy = await getPolicyDocument();
-  const notice = ALL_NOTICE_CARTRIDGES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
+  const notice = ALL_DOCUMENT_TEMPLATES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
   const decision = evaluatePolicy(policy, slug, nexus);
   return { decision, revision: policy.revision, contentDigest: notice ? getNoticeContentDigest(notice) : '' };
 }
@@ -315,7 +315,7 @@ export async function createStagedDraftUnderPolicy<T extends Record<string, any>
   const stageRef = firestoreDb.collection('staged_drafts_v1').doc(String(record.stageId));
   return firestoreDb.runTransaction(async (tx) => {
     const { ref, document } = await readPolicySnapshot(tx);
-    const notice = ALL_NOTICE_CARTRIDGES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
+    const notice = ALL_DOCUMENT_TEMPLATES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
     const decision = evaluatePolicy(document, slug, nexus);
     if (!decision.allowed) return { ok: false as const, decision };
     const contentDigest = notice ? getNoticeContentDigest(notice) : '';
@@ -332,7 +332,7 @@ export async function createOrderUnderPolicy<T extends Record<string, any>>(orde
   const orderRef = firestoreDb.collection('orders').doc(String(order.id));
   const commit = async (tx: FirebaseFirestore.Transaction) => {
     const { document } = await readPolicySnapshot(tx);
-    const notice = ALL_NOTICE_CARTRIDGES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
+    const notice = ALL_DOCUMENT_TEMPLATES.find((candidate) => candidate.slug === slug || candidate.aliases?.includes(slug));
     const decision = evaluatePolicy(document, slug, nexus);
     if (!decision.allowed) return { ok: false as const, decision };
     const contentDigest = notice ? getNoticeContentDigest(notice) : '';
@@ -377,7 +377,7 @@ export async function commitTemplateMutation(actorId: string, input: TemplateMut
       next.global = input.global;
       action = 'set_global'; targetId = 'global';
     } else {
-      const notice = ALL_NOTICE_CARTRIDGES.find((item) => item.slug === input.slug);
+      const notice = ALL_DOCUMENT_TEMPLATES.find((item) => item.slug === input.slug);
       if (!notice) throw new Error('UNKNOWN_TEMPLATE');
       const digest = getNoticeContentDigest(notice);
       if (digest !== input.expectedContentDigest) throw new Error('STALE_CONTENT_DIGEST');

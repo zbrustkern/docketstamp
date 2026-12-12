@@ -34,6 +34,8 @@ import { assertNonFitnessEntity, isFitnessEntity } from '@/lib/docket/guardrails
 import { getChooserLetterBySlug, getVerifiedRecipientById, isRecipientCompatibleWithLetter } from '@/lib/docket/chooser-routing';
 import { DraftValidationResult } from '@/lib/docket/draft-recovery';
 import { parseCurrencyToCents } from '@/lib/docket/input-validation';
+import { isAddressEvidenceCurrent, type AddressVerificationEvidence } from '@/lib/docket/address-verification-client';
+import { addressCheckMessage } from '@/lib/docket/address-verification-status';
 import { PostalAddressFields } from './PostalAddressFields';
 import type { PostalCodeLookup } from './address-intake';
 
@@ -69,9 +71,11 @@ export interface GuidedFieldDrawerProps {
     status: 'idle' | 'checking' | 'verified' | 'suggestion' | 'error';
     message?: string;
     suggested?: Record<string, string>;
-    evidence?: unknown;
+    evidence?: AddressVerificationEvidence;
   }>>;
-  addressEvidence?: Partial<Record<'sender' | 'recipient', unknown>>;
+  addressEvidence?: Partial<Record<'sender' | 'recipient', AddressVerificationEvidence>>;
+  draftId?: string;
+  draftRevision?: number;
   onVerifyAddress?: (role: 'sender' | 'recipient') => void;
   onRecommendTier?: (tier: MailTierId) => void;
   onAcceptAddressReview?: (role: 'sender' | 'recipient') => void;
@@ -97,6 +101,8 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
   postalCodeLookup,
   addressReview,
   addressEvidence,
+  draftId,
+  draftRevision,
   onVerifyAddress,
   onAcceptAddressReview,
   onRecommendTier,
@@ -149,10 +155,18 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
     const isReady = isRoleAddressReady(role);
     const review = addressReview?.[role];
     const evidence = addressEvidence?.[role];
-    const hasEvidence = Boolean(evidence);
-
     const isChecking = review?.status === 'checking';
-    const isVerified = hasEvidence && review?.status === 'verified';
+    const current = isReady && draftId && draftRevision !== undefined && evidence?.payload.role === role &&
+      isAddressEvidenceCurrent({ evidence, draftId, draftRevision });
+    const mode = current ? evidence.payload.providerMode : undefined;
+    const checked = Boolean(mode && (!review || review.status === 'verified'));
+    const isLive = checked && mode === 'live_cass';
+    const message = isChecking ? `Checking the ${role} address…`
+      : review?.status === 'error' ? review.message || addressCheckMessage(role, 'error')
+      : review?.status === 'suggestion' ? addressCheckMessage(role, 'suggestion', review.evidence?.payload.providerMode)
+      : checked ? addressCheckMessage(role, 'verified', mode)
+      : isReady ? `Verify the ${role} address before continuing.`
+      : `Complete the name, street, city, state and ZIP to verify the ${role} address.`;
     const statusId = `${id}-${role}-cass-status`;
     const addressLines = (values: Record<string, string>) => [
       values[role === 'sender' ? 'senderFullName' : 'recipientFormalName'],
@@ -160,16 +174,16 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
       [values[`${role}City`], values[`${role}State`], values[`${role}Zip`]].filter(Boolean).join(' '),
     ].filter(Boolean).join('\n');
     const buttonLabel = isChecking
-      ? 'Checking USPS…'
-      : isVerified
-      ? 'Recheck address'
+      ? 'Checking address…'
+      : checked
+      ? `Recheck ${role} address`
       : `Verify ${role} address`;
 
     return (
       <div aria-busy={isChecking} className="mt-3 p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
-            USPS CASS Address Check
+            {isLive ? 'USPS CASS Address Check' : 'Mailing address check'}
           </span>
           <button
             type="button"
@@ -177,7 +191,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
             disabled={isChecking || !isReady}
             aria-describedby={statusId}
             className={`px-2.5 py-1 rounded text-[11px] font-mono font-semibold transition flex items-center gap-1 ${
-              isVerified
+              isLive
                 ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/80'
                 : isChecking
                 ? 'bg-sky-950 text-sky-400 border border-sky-800 opacity-80 cursor-wait'
@@ -192,7 +206,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
 
         <p id={statusId} role={review?.status === 'error' ? 'alert' : 'status'} aria-live={review?.status === 'error' ? 'assertive' : 'polite'}
           className={`text-xs leading-relaxed ${review?.status === 'error' ? 'text-rose-400' : 'text-slate-300'}`}>
-          {review?.message || (isChecking ? 'Checking address…' : isVerified ? 'Address verified.' : isReady ? 'Verify this mailing address before continuing.' : 'Complete the name, street, city, state and ZIP to verify this address.')}
+          {message}
         </p>
         {review?.status === 'suggestion' && review.suggested && (
           <div className="space-y-3 border-t border-slate-800 pt-3">
@@ -540,7 +554,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
                   name="recipientSearch"
                   autoComplete="off"
                   type="search"
-                  placeholder="Search verified corporate recipient (e.g. Equifax, ADT, Xfinity)..."
+                  placeholder="Search by company name"
                   value={recipientSearchQuery}
                   onChange={(e) => setRecipientSearchQuery(e.target.value)}
                   className="min-w-0 min-h-11 w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-base text-white focus:outline-none focus:ring-2 focus:ring-sky-500 placeholder-slate-500"
@@ -565,7 +579,7 @@ export const GuidedFieldDrawer: React.FC<GuidedFieldDrawerProps> = ({
                         </div>
                       </div>
                       <span className="text-[9px] bg-slate-800 px-1.5 py-0.5 rounded text-sky-400 font-mono">
-                        VERIFIED
+                        Directory
                       </span>
                     </button>
                   ))}

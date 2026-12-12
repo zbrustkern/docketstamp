@@ -1,5 +1,5 @@
 /**
- * Cartridge 02: Security Deposit Accounting and Balance Request
+ * Template 02: Security Deposit Accounting and Balance Request
  */
 
 import { z } from 'zod';

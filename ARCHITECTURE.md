@@ -8,6 +8,12 @@ The Next.js App Router application uses React client components for interactive 
 
 Staging is `staging.docketstamp.com` and Firebase project `docketstamp-staging`. Production is `docketstamp.com` and project `docketstamp`. Their app IDs, sender/project numbers, storage buckets, keys and public configuration must remain consistent. A staging hostname alone is not permission to substitute a production key, and an unverified token audience must never choose the server's trust boundary.
 
+## Document templates and public availability
+
+The [registry](src/lib/docket/notices/index.ts) exports nine compiled definitions through `ALL_DOCUMENT_TEMPLATES` and base pricing through `DOCKET_PRICING_TIERS`. See the [current canonical slugs and amounts](docs/DOCKETSTAMP_MASTER_BUILD_SPEC.md#2-current-registry-and-pricing). `ALL_NOTICE_CARTRIDGES` remains a compatibility export. Preserve legacy lookup names, including `cartridgeId`, and resolve aliases before policy checks. Compiled definitions include held letters for existing orders.
+
+The [agent catalog](src/lib/docket/agent-contract.ts) and web discovery apply the [publication predicate](src/lib/docket/template-policy.ts). Earlier plans to expose every compiled definition or suppress all partially covered letters are superseded by the Sprint 0021 rules below. A user must still qualify for preparation. The registry provides base prices in cents and the lock records the exact authorized order total.
+
 ## Deterministic document pipeline
 
 | Boundary | Implementation | Required behavior |

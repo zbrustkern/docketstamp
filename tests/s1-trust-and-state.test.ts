@@ -11,7 +11,7 @@
  *    - Continuation URLs strictly exclude sample data and retain only real user values.
  *    - Editing fields or interacting with preview dismisses sample preview.
  * 3. Truthful Address Verification State & Invalidation:
- *    - Default verification status is 'unverified' ("Not yet verified").
+ *    - Default verification status is 'unverified'.
  *    - Blank or unverified addresses never display "USPS VERIFIED".
  *    - Simulated staging checks are distinct from confirmed CASS checks.
  *    - Editing any address field immediately invalidates verification to 'unverified'.
@@ -22,6 +22,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { GuidedFieldDrawer, type GuidedFieldDrawerProps } from '../src/components/docket/GuidedFieldDrawer';
+import { LivePaperSheet } from '../src/components/docket/LivePaperSheet';
+import { validateNoticeDraft } from '../src/lib/docket/draft-recovery';
+import { renderLobHtmlPayload } from '../src/lib/docket/renderer/lob-html-shell';
+import { addressCheckError, addressVerificationStatusLabel } from '../src/lib/docket/address-verification-status';
+import type { AddressProviderMode, AddressVerificationEvidence, VerifiedAddressRole } from '../src/lib/docket/address-verification-client';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -214,39 +221,91 @@ describe('S1 Trust and State Acceptance Gate', () => {
   });
 
   describe('3. Truthful Address Verification State & Invalidation', () => {
-    it('renders truthful verification labels on LivePaperSheet and avoids false USPS VERIFIED claims', () => {
-      const sheetSource = fs.readFileSync(
-        path.join(process.cwd(), 'src/components/docket/LivePaperSheet.tsx'),
-        'utf8'
-      );
+    const userValues = {
+      senderFullName: 'Example Sender', senderAddressLine1: '1 First St', senderCity: 'Austin', senderState: 'TX', senderZip: '78701',
+      recipientFormalName: 'Example Property', recipientAddressLine1: '2 Second St', recipientCity: 'Dallas', recipientState: 'TX', recipientZip: '75201',
+    };
+    const evidence = (role: VerifiedAddressRole, providerMode: AddressProviderMode): AddressVerificationEvidence => ({
+      token: 'synthetic',
+      payload: {
+        version: 1, role, providerMode, draftId: 'draft', draftRevision: 2, addressDigest: 'synthetic',
+        verifiedAt: new Date().toISOString(), expiresAt: Date.now() + 60_000,
+      },
+    });
+    const noop = () => {};
+    const drawer = (overrides: Partial<GuidedFieldDrawerProps>) => renderToStaticMarkup(React.createElement(GuidedFieldDrawer, {
+      notice: intentToVacateNotice, userValues, validation: validateNoticeDraft(intentToVacateNotice, userValues),
+      draftId: 'draft', draftRevision: 2, onVerifyAddress: noop, onAcceptAddressReview: noop,
+      onChange: noop, activeFieldKey: null, onFieldFocus: noop, isSignatureAdopted: false, isAffirmed: false,
+      onAffirmationChange: noop, onAdoptSignature: noop, onNextRequiredField: noop, onReviewLetter: noop,
+      onCompleteDrawer: noop, onResetDraft: noop, ...overrides,
+    }));
 
-      // Verify verificationStatus prop is defined
-      assert.ok(
-        sheetSource.includes('verificationStatus?: AddressVerificationStatus'),
-        'LivePaperSheet must accept verificationStatus prop'
-      );
-      assert.ok(
-        sheetSource.includes("verificationStatus = 'unverified'"),
-        'LivePaperSheet must default verificationStatus to unverified'
-      );
+    it('renders the same evidence-based preparation record on the paper and print, without extra badges', () => {
+      for (const [modes, expected] of [
+        [[], 'ADDRESS VERIFICATION NOT CONFIRMED'],
+        [['live_cass', undefined], 'ADDRESS VERIFICATION NOT CONFIRMED'],
+        [['live_cass', 'staging_mock_cass'], 'ADDRESS CHECK SIMULATED (STAGING)'],
+        [['local_mock', 'local_mock'], 'ADDRESS CHECK SIMULATED (LOCAL)'],
+        [['live_cass', 'live_cass'], 'USPS CASS VERIFIED'],
+      ] as const) {
+        const doc = interpolateNotice({
+          notice: intentToVacateNotice, userValues: modes.length ? userValues : {}, docketId: 'DS-2026-TEST01',
+          cassStatus: addressVerificationStatusLabel([...modes]),
+        });
+        const paper = renderToStaticMarkup(React.createElement(LivePaperSheet, {
+          doc, onTokenClick: noop, verificationStatus: 'confirmed',
+        }));
+        for (const html of [paper, renderLobHtmlPayload(doc)]) {
+          assert.equal(html.split(expected).length, 2);
+          assert.equal(html.match(/USPS (?:CASS™? )?VERIFIED/gi)?.length ?? 0, expected === 'USPS CASS VERIFIED' ? 1 : 0);
+        }
+      }
+    });
 
-      // Unverified state must show "Not yet verified"
-      assert.ok(
-        sheetSource.includes('Not yet verified'),
-        'LivePaperSheet must display "Not yet verified" for unverified addresses'
-      );
+    it('requires current, role-specific evidence before claiming a live check in the drawer', () => {
+      const sender = evidence('sender', 'live_cass');
+      const review = { sender: { status: 'verified' as const } };
+      for (const overrides of [
+        {}, { userValues: {} }, { draftRevision: 3 }, { draftId: 'other' },
+        { addressEvidence: { sender: evidence('recipient', 'live_cass') } },
+        { addressEvidence: { sender: { ...sender, payload: { ...sender.payload, expiresAt: 1 } } } },
+      ]) {
+        const html = drawer({ addressReview: review, addressEvidence: { sender }, ...overrides });
+        if (!Object.keys(overrides).length) assert.match(html, /Sender address verified with USPS CASS/);
+        else assert.doesNotMatch(html, /verified with USPS|USPS CASS Address Check/i);
+        assert.doesNotMatch(html, /Recipient address verified/i);
+      }
+      assert.doesNotMatch(drawer({}), /verified|USPS CASS/i);
+      for (const mode of ['staging_mock_cass', 'local_mock'] as const) {
+        const html = drawer({
+          addressEvidence: { sender: evidence('sender', mode), recipient: evidence('recipient', 'live_cass') },
+          addressReview: { ...review, recipient: { status: 'verified' } },
+        });
+        assert.ok(html.includes('Sender address — Simulated check (' + (mode === 'local_mock' ? 'local' : 'staging') + ')'));
+        assert.match(html, /Recipient address verified with USPS CASS/);
+        assert.doesNotMatch(html, /Sender address verified|USPS CASS verified/i);
+      }
+    });
 
-      // Staging simulation must be distinct
-      assert.ok(
-        sheetSource.includes('Simulated check (staging)'),
-        'LivePaperSheet must display "Simulated check (staging)" for simulated status'
-      );
-
-      // Confirmed status must show CASS VERIFIED
-      assert.ok(
-        sheetSource.includes('USPS CASS™ VERIFIED'),
-        'LivePaperSheet must display "USPS CASS™ VERIFIED" when confirmed'
-      );
+    it('labels suggestions, failed checks and retries without claiming verification', () => {
+      for (const mode of ['staging_mock_cass', 'local_mock', 'live_cass'] as const) {
+        const html = drawer({ addressReview: {
+          sender: { status: 'suggestion', suggested: { senderZip: '78701-1001' }, evidence: evidence('sender', mode) },
+          recipient: { status: 'error', message: addressCheckError('recipient', 422, 'ADDRESS_UNDELIVERABLE', mode) },
+        } });
+        assert.match(html, /suggested a change to the sender address/);
+        assert.match(html, /Accept suggested sender address/);
+        assert.match(html, /role="alert"[^>]*>We couldn’t verify the recipient address|Simulated check .*We couldn’t verify the recipient address/);
+        assert.doesNotMatch(html, /verified|confirmed deliverability/i);
+        if (mode !== 'live_cass') {
+          assert.match(html, /Simulated check/);
+          assert.doesNotMatch(html, /USPS CASS/);
+        }
+      }
+      assert.match(addressCheckError('sender', 429), /Try the sender address again later/);
+      assert.match(addressCheckError('recipient', 503), /Retry the recipient address/);
+      assert.match(drawer({ addressReview: { sender: { status: 'checking' } } }), /Checking the sender address/);
     });
 
     it('invalidates address verification upon editing any address field', () => {

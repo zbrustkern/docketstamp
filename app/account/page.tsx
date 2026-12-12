@@ -24,7 +24,7 @@ import { AuthModal } from "@/components/AuthModal";
 import { ContactImportModal } from "@/components/ContactImportModal";
 import { ParsedContact } from "@/lib/contact-parser";
 import { NoticeDeadlineReminders } from "@/components/account/NoticeDeadlineReminders";
-import { ALL_NOTICE_CARTRIDGES } from "@/src/lib/docket/notices";
+import { ALL_DOCUMENT_TEMPLATES } from "@/src/lib/docket/notices";
 import { NoticePrefillChooser } from "@/components/account/NoticePrefillChooser";
 import { getOrderHistoryPresentation } from "@/lib/account/order-history";
 
@@ -460,7 +460,7 @@ export default function AccountDashboardPage() {
                             {legacyOccasion && <p className="pt-2 text-[11px] text-stone-500">{legacyOccasion}</p>}
                           </div>
                           <div className="pt-2 border-t border-stone-100 flex flex-col gap-3">
-                            <NoticePrefillChooser recipient={addr} sender={account?.defaultReturnAddress} notices={ALL_NOTICE_CARTRIDGES} />
+                            <NoticePrefillChooser recipient={addr} sender={account?.defaultReturnAddress} notices={ALL_DOCUMENT_TEMPLATES} />
                             <div className="flex items-center justify-between">
                               <button type="button" onClick={() => { setEditingAddress(addr); setIsAddressModalOpen(true); }} className="min-h-10 text-stone-600 hover:text-stone-900 flex items-center gap-1 text-xs font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-500 rounded-lg px-2"><Edit2 className="w-3 h-3" /><span>Edit address</span></button>
                             </div>
@@ -494,7 +494,7 @@ export default function AccountDashboardPage() {
             </div>
 
             <NoticeDeadlineReminders
-              notices={ALL_NOTICE_CARTRIDGES.map(({ slug, title }) => ({ slug, title }))}
+              notices={ALL_DOCUMENT_TEMPLATES.map(({ slug, title }) => ({ slug, title }))}
               savedAddresses={account?.savedAddresses || []}
               sender={account?.defaultReturnAddress}
             />

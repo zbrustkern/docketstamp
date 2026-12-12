@@ -1,5 +1,5 @@
 /**
- * Cartridge 07: Product Complaint and Refund Request
+ * Template 07: Product Complaint and Refund Request
  * Invariant 1: Strictly enforces assertNonFitnessEntity() on corporate recipient.
  */
 

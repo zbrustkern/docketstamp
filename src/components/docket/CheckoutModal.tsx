@@ -53,7 +53,8 @@ import { EntrySource } from '@/lib/types';
 import { drainIgObservations, flushBusinessEventQueue, emitBusinessEvent, getBusinessJourneyId, getBusinessSessionId } from '@/lib/admin-console/measurement/client';
 import { hasExplicitMarketingConsent } from '@/lib/admin-console/measurement/privacy';
 import { checkoutErrorMessage, isTemplateAvailabilityError } from '@/lib/docket/checkout-errors';
-import type { AddressVerificationEvidence } from '@/lib/docket/address-verification-client';
+import { addressCheckError, addressCheckMessage } from '@/lib/docket/address-verification-status';
+import type { AddressProviderMode, AddressVerificationEvidence } from '@/lib/docket/address-verification-client';
 import type { WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
 import {
   checkoutFingerprintDigest,
@@ -266,6 +267,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const snapshotConfirmed = Boolean(lockedAttempt && isValidFrozenReview(lockedAttempt) && confirmedReviewHash === lockedAttempt.frozenReviewHash);
   const [isVerifyingAddresses, setIsVerifyingAddresses] = useState(false);
   const [addressReviewSuggestion, setAddressReviewSuggestion] = useState<{
+    providerMode?: AddressProviderMode;
     role: 'sender' | 'recipient';
     original: { name: string; addressLine1: string; addressLine2?: string; city: string; state: string; zip: string };
     suggested: Record<string, string>;
@@ -656,6 +658,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           const original = getMailingAddress(role, activeValues);
           setAddressReviewSuggestion({
             role,
+            providerMode: data.providerMode,
             original,
             suggested: {
               [role === 'sender' ? 'senderAddressLine1' : 'recipientAddressLine1']: data.suggestedAddress.addressLine1,
@@ -677,7 +680,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           const addressText = [address.addressLine1, address.addressLine2, `${address.city}, ${address.state} ${address.zip}`].filter(Boolean).join(' · ');
           setAddressVerificationIssue({
             role,
-            message: data.error || data.detail || `USPS could not confirm delivery to this ${role} address.`,
+            message: addressCheckError(role, res.status, data.code, data.providerMode),
             addressText,
             fieldToFocus: role === 'sender' ? 'senderAddressLine1' : 'recipientAddressLine1',
           });
@@ -689,7 +692,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         if (['ADDRESS_VERIFICATION_REQUIRED', 'ADDRESS_VERIFICATION_STALE'].includes(data?.code)) {
           onAddressEvidenceInvalid?.();
-          setErrorMessage('Verifying fresh address evidence with USPS. Please try continuing again.');
+          setErrorMessage('The address check is out of date. Please try again to recheck the addresses.');
           setStep('delivery');
           onWorkflowStepChange?.('delivery');
           setIsLoading(false);
@@ -868,21 +871,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         setIsVerifyingAddresses(false);
 
         if (!ok || !result || !result.valid || !result.evidence) {
-          const firstReason = result?.reasons?.[0];
-          const reasonMessage = typeof firstReason === 'string' ? firstReason : firstReason?.message;
           const addressText = [address.addressLine1, address.addressLine2, `${address.city}, ${address.state} ${address.zip}`].filter(Boolean).join(' · ');
           setAddressVerificationIssue({
             role,
             code: result?.code || 'ADDRESS_VERIFICATION_FAILED',
-            message:
-              reasonMessage ||
-              result?.error ||
-              result?.message ||
-              (status === 429
-                ? 'Address checking is temporarily rate limited. Please try again in a few moments.'
-                : status >= 500
-                ? 'Address checking is temporarily unavailable. Please retry before checkout.'
-                : `We could not verify the ${role} mailing address with USPS CASS. Please review and correct the street, city, state, and ZIP code.`),
+            message: addressCheckError(role, status, result?.code, result?.providerMode),
             addressText,
             fieldToFocus: role === 'sender' ? 'senderAddressLine1' : 'recipientAddressLine1',
           });
@@ -895,7 +888,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           setAddressVerificationIssue({
             role,
             code: 'ADDRESS_UNDELIVERABLE',
-            message: `USPS indicates the ${role} address is undeliverable as entered. Please check the street number, apartment/suite, and ZIP code before paying.`,
+            message: addressCheckMessage(role, 'error', result.providerMode),
             addressText,
             fieldToFocus: role === 'sender' ? 'senderAddressLine1' : 'recipientAddressLine1',
           });
@@ -1180,7 +1173,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               >
                 <div className="flex items-center gap-2 font-bold text-rose-300">
                   <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>USPS Delivery Issue ({addressVerificationIssue.role === 'sender' ? 'Sender' : 'Recipient'} Address)</span>
+                  <span>Address check failed ({addressVerificationIssue.role === 'sender' ? 'Sender' : 'Recipient'} Address)</span>
                 </div>
                 <p className="leading-snug text-rose-200">{addressVerificationIssue.message}</p>
                 <div className="font-mono text-[11px] p-2 bg-slate-900/90 rounded border border-rose-900/50 text-slate-300">
@@ -1206,19 +1199,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
             )}
 
-            {/* Inline USPS Address Standardization Suggestion */}
+            {/* Inline address suggestion */}
             {addressReviewSuggestion && (
               <div
                 role="region"
-                aria-label="USPS Address Suggestion"
+                aria-label="Address suggestion"
                 className="p-3 bg-sky-950/90 border border-sky-600/70 rounded-lg text-xs text-sky-100 space-y-2.5"
               >
                 <div className="flex items-center gap-2 font-bold text-sky-300">
                   <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>USPS Address Standardization Suggested ({addressReviewSuggestion.role === 'sender' ? 'Sender' : 'Recipient'})</span>
+                  <span>Suggested address change ({addressReviewSuggestion.role === 'sender' ? 'Sender' : 'Recipient'})</span>
                 </div>
                 <p className="text-slate-300 text-[11.5px] leading-relaxed">
-                  USPS confirmed deliverability and recommended standardized postal formatting. Choose an option to continue:
+                  {addressCheckMessage(addressReviewSuggestion.role, 'suggestion', addressReviewSuggestion.evidence?.payload.providerMode ?? addressReviewSuggestion.providerMode)}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 bg-slate-900/90 rounded border border-slate-800 text-[11px]">
                   <div>
@@ -1232,7 +1225,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-emerald-400 font-mono block text-[10px] uppercase">USPS Standardized:</span>
+                    <span className="text-emerald-400 font-mono block text-[10px] uppercase">Suggested address</span>
                     <span className="text-white font-medium">
                       {[
                         addressReviewSuggestion.suggested[addressReviewSuggestion.role === 'sender' ? 'senderAddressLine1' : 'recipientAddressLine1'],
@@ -1248,7 +1241,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     onClick={() => void handleApplyAddressSuggestion(addressReviewSuggestion)}
                     className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs transition shadow-sm"
                   >
-                    Apply USPS Standardized Address
+                    Apply suggested address
                   </button>
                   {addressReviewSuggestion.evidence && (
                     <button
@@ -1323,7 +1316,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 {isVerifyingAddresses ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Checking USPS delivery…</span>
+                    <span>Checking addresses…</span>
                   </>
                 ) : isLoading ? (
                   <>

@@ -120,7 +120,7 @@ async function run(browser, job, width, corporate) {
       }
     });
     const locked = page.waitForResponse(r => r.url() === base + '/api/docket/lock-and-intent', { timeout: 9900 });
-    const suggestion = page.getByRole('button', { name: /Apply USPS Standardized Address/ });
+    const suggestion = page.getByRole('button', { name: /Apply (?:suggested|USPS Standardized) Address/i });
     const [res] = await Promise.all([locked, (async () => {
       await button.click();
       for (let count = 0; count < 3; count++) {

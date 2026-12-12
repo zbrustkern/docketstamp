@@ -5,7 +5,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { FileText, ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { getNoticeBySlug, ALL_NOTICE_CARTRIDGES } from '@/lib/docket/notices';
+import { getNoticeBySlug, ALL_DOCUMENT_TEMPLATES } from '@/lib/docket/notices';
 import { NoticeTemplateDefinition } from '@/lib/docket/types';
 import { interpolateNotice } from '@/lib/docket/renderer/interpolate';
 import { LivePaperSheet } from '@/src/components/docket/LivePaperSheet';
@@ -76,17 +76,17 @@ function AvailableHomeWorkbench({
     []
   );
 
-  // Default notice cartridge for unselected example preview (guaranteed non-null)
+  // Default template for unselected example preview (guaranteed non-null)
   const defaultNotice: NoticeTemplateDefinition = useMemo(
     () =>
-      ALL_NOTICE_CARTRIDGES.find(
+      ALL_DOCUMENT_TEMPLATES.find(
         (n) => n.slug === 'security-deposit-accounting-request'
         && availableSlugs.includes(n.slug)
-      ) || ALL_NOTICE_CARTRIDGES.find(n => availableSlugs.includes(n.slug))!,
+      ) || ALL_DOCUMENT_TEMPLATES.find(n => availableSlugs.includes(n.slug))!,
     [availableSlugs]
   );
 
-  // Active notice cartridge for preview rendering
+  // Selected template for preview rendering
   const activeNotice: NoticeTemplateDefinition = useMemo(() => {
     if (selectedSlug) {
       return getNoticeBySlug(selectedSlug) || defaultNotice;

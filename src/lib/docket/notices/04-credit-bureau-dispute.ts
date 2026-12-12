@@ -1,5 +1,5 @@
 /**
- * Cartridge 04: Credit Report Dispute and Review Request
+ * Template 04: Credit Report Dispute and Review Request
  */
 
 import { z } from 'zod';

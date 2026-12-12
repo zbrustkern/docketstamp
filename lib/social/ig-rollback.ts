@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Firestore } from 'firebase-admin/firestore';
 import { allowedPaths, parseList, type Tile } from './ig-hub';
 import { getPolicyDocument, policyToPublicEntry } from '../template-policy-store';
-import { ALL_NOTICE_CARTRIDGES } from '../../src/lib/docket/notices';
+import { ALL_DOCUMENT_TEMPLATES } from '../../src/lib/docket/notices';
 import { getPubliclyEligibleSlugs } from '../../src/lib/docket/template-policy';
 
 import { assertRollbackTarget } from './ig-target';
@@ -39,7 +39,7 @@ export async function rollbackPrevious(db: Firestore, options: {
     if (policy.environment !== options.environment || (policySnap.exists ? policySnap.data()?.revision : 0) !== policy.revision)
       throw new Error('rollback_policy_changed');
     const paths = allowedPaths(getPubliclyEligibleSlugs({revision: policy.revision,
-      templates: ALL_NOTICE_CARTRIDGES.map(n => policyToPublicEntry(n, policy))}));
+      templates: ALL_DOCUMENT_TEMPLATES.map(n => policyToPublicEntry(n, policy))}));
     const tiles = parseList({tiles: previous.tiles}, paths);
     if (!isDeepStrictEqual(tiles, previous.tiles)) throw new Error('rollback_manifest_changed');
     // Retired codes are permitted ONLY as part of this exact protected snapshot.

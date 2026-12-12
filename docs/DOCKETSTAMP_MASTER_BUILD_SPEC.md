@@ -2,13 +2,15 @@
 **Domain:** `docketstamp.com`  
 **Parent Architecture:** Cloned from `sendmynotes` Commerce Spine (Western Amalgamated)  
 **Fulfillment Engine:** Lob Programmatic Mail API (`/v1/us_verifications` & `/v1/letters`)  
-**Last Updated:** October 2026  
+**Last updated** December 12, 2026
 
 ---
 
 ## 1. EXECUTIVE SUMMARY & SYSTEM INVARIANTS
 
-**DocketStamp** (`docketstamp.com`) is an institutional utility mail platform engineered to solve urgent consumer statutory, financial, and contractual friction. Users complete deterministic, state-referenced administrative notices in a 60-second **DocuSign-esque** guided workspace and dispatch physical USPS First-Class or Certified Mail directly into the postal stream.
+DocketStamp prepares self-help form letters and submits authorized orders for USPS mailing through Lob. Customers choose a letter, supply facts, review the result, adopt their signature and authorize payment. Preparation, payment, provider processing and postal events are separate steps.
+
+**Current authority.** Sections 1 and 2 and the scoped amendments below govern this build. Sections 3–9 preserve the original design examples for context. Their earlier slugs, copy, fields, disclosure strings, data tables, timestamps and styling are superseded wherever they differ from the linked implementation. Use the [Sprint 0011 copy rules](sprints/SPRINT-0011.md), [Sprint 0012 governance controls](sprints/SPRINT-0012.md), [Sprint 0018 agent contract](sprints/SPRINT-0018.md) and [Sprint 0021 coverage rules](sprints/SPRINT-0021.md) together. These specifications do not activate a live policy.
 
 ### Six Non-Negotiable System Invariants
 Every PR, module, and agent task in this repository MUST enforce these six invariants:
@@ -19,8 +21,7 @@ Every PR, module, and agent task in this repository MUST enforce these six invar
 2. **Invariant 2 — UPL-Safe Administrative Form Letter Positioning:**
    - DocketStamp is an automated self-help document preparation and USPS postal dispatch utility, **not a law firm**.
    - Zero open-ended AI generation or legal advice. Users fill out deterministic variables (`{{tokens}}`) in locked form templates.
-   - Every generated PDF letter (at `bottom: 0.42in`) and checkout screen MUST display the locked compliance disclosure:
-     > *"DOCKET RECORD & DISPATCH CERTIFICATION: Prepared and dispatched via DocketStamp.com (Docket ID: {{docketId}}). DocketStamp is an automated self-help document preparation and USPS postal dispatch utility, not a law firm, and does not provide legal representation or advice."*
+   - Preserve the exact `UPL_COMPLIANCE_FOOTER_TEXT(docketId)` and `STATUTORY_COMPLIANCE_DISCLOSURE` from [guardrails.ts](../src/lib/docket/guardrails.ts) on letters and screens as required. The [shared physical layout](../src/lib/docket/renderer/physical-layout.ts) places the printed disclosure 0.40 inches from the bottom edge. Earlier dispatch certification examples are superseded.
 3. **Invariant 3 — Single-Page Physical Geometry & USPS Clear Zones:**
    - Every letter MUST fit strictly on **one `8.5in x 11in` page** (`maxLength` enforced on all inputs).
    - **Top Certified Banner Clear Zone:** `0in` to `1.80in` from the top edge is reserved for Lob's USPS Certified Mail barcode banner and left-aligned return/recipient address blocks.
@@ -29,8 +30,8 @@ Every PR, module, and agent task in this repository MUST enforce these six invar
 4. **Invariant 4 — WYSIWYG Dual-Render Parity:**
    - The client-side interactive preview (`<LivePaperSheet />`) and the server-side HTML generator (`renderLobHtmlPayload()`) MUST consume the exact same deterministic interpolation function (`interpolateNotice()`).
 5. **Invariant 5 — Freeze-Before-Pay Snapshot Integrity:**
-   - When the user adopts their `/s/ Full Name` signature and proceeds to checkout, `/api/docket/lock-and-intent` validates the payload, generates `docketId` (`DS-2026-XXXXXX`), renders the final HTML string, and saves an immutable `frozen_html_payload` in the database prior to returning the Stripe `clientSecret`.
-   - The Stripe webhook (`payment_intent.succeeded`) dispatches `order.frozen_html_payload` directly to Lob idempotently.
+   - When the user adopts their `/s/ Full Name` signature and proceeds to checkout, `/api/docket/lock-and-intent` validates the payload, generates `docketId` (`DS-2026-XXXXXX`), renders the final HTML string, and saves the immutable HTML payload as `documentHtml` in the database prior to returning the Stripe `clientSecret`.
+   - The [order processor](../lib/order-processor.ts) supplies the immutable `documentHtml` snapshot to Lob after authorization. Webhook and recovery paths must honor the same integrity and idempotency checks. Preserve legacy snapshot names and bytes.
 6. **Invariant 6 — Lob Staging vs. Production API Key Separation:**
    - Lob's `test_...` key does NOT verify real-world street addresses on `/v1/us_verifications`.
    - Therefore, `src/lib/fulfillment/lob.ts` uses two separate environment keys:
@@ -39,17 +40,39 @@ Every PR, module, and agent task in this repository MUST enforce these six invar
 
 ---
 
-## 2. UNIT ECONOMICS & 3-TIER PRICING MODEL (2026 USPS/LOB RATES)
+## 2. Current registry and pricing
 
-| Tier ID | Service Name | Retail Price (`cents`) | Lob `extra_service` Parameter | Est. Lob COGS | Est. Stripe Fee | Net Margin |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `first_class` | **Standard First-Class Dispatch** | `$12.95` (`1295`) | `undefined` (Standard First-Class + IMb) | `$1.23` | `$0.68` | **`$11.04` (85.2%)** |
-| `certified` | **USPS Certified Mail®** | `$19.95` (`1995`) | `"certified"` | `$8.18` | `$0.88` | **`$10.89` (54.6%)** |
-| `certified_return_receipt` | **USPS Certified Mail® + Return Receipt** | `$27.95` (`2795`) | `"certified_return_receipt"` | `$11.09` | `$1.11` | **`$15.75` (56.4%)** |
+The [document template registry](../src/lib/docket/notices/index.ts) exports `ALL_DOCUMENT_TEMPLATES`. The compatibility export `ALL_NOTICE_CARTRIDGES` refers to the same ordered array. Preserve IDs, canonical slugs, aliases, chooser lookup keys, enum values and review digests. Never infer public availability from the size of this array.
+
+| Template | Canonical slug |
+| --- | --- |
+| Move-out notice | `tenant-notice-of-intent-to-vacate` |
+| Security deposit | `security-deposit-accounting-request` |
+| Rental repairs | `tenant-repair-and-maintenance-notice` |
+| Credit report dispute | `credit-report-dispute-request` |
+| Debt validation | `debt-dispute-information-request` |
+| Service cancellation | `service-cancellation-request` |
+| Product refund | `product-complaint-refund-request` |
+| Arbitration opt-out | `arbitration-opt-out-procedure-request` |
+| Personal data deletion | `personal-data-deletion-request` |
+
+These nine compiled definitions include the credit letter for compatibility with historical orders. With only the Sprint 0021 restrictions in force, eight qualify for listing. The [availability evaluator](../src/lib/docket/template-policy.ts) applies the current policy separately to discovery and preparation. Existing stored policies retain their audited settings until explicitly updated. A template can be enabled without a current review unless policy requires one.
+
+Use `DOCKET_PRICING_TIERS` in the same registry for base USD prices, service names, records and limitations. A draft quote is provisional. The frozen checkout determines the total after any applicable discount.
+
+| Tier ID | Service | Cents | Lob extra service |
+| --- | --- | ---: | --- |
+| `first_class` | USPS First-Class Mail | 1295 | Omitted |
+| `certified` | USPS Certified Mail® | 1995 | `certified` |
+| `certified_return_receipt` | Certified Mail® + electronic Return Receipt request | 2795 | `certified_return_receipt` |
+
+Earlier fee and margin estimates are superseded for reporting. Use recorded charges, costs and the configured modeling assumptions. Tracking, delivery events and electronic receipts depend on what the provider supplies. No tier guarantees delivery, a signature or a response.
 
 ---
 
-## 3. "DOCUSIGN-ESQUE" DESIGN SYSTEM & UX SPECIFICATION
+## 3. Original design examples
+
+The current preview and print renderer use a preparation record. The original official filing and verified-routing labels below are historical examples only.
 
 ### 3.1 The Mental Model ("Executing an Instrument, Not Filling Out a Web Form")
 The interface must feel like **DocuSign** crossed with an official federal court e-filing portal:
@@ -241,7 +264,7 @@ export const UPL_COMPLIANCE_FOOTER_TEXT = (docketId: string) =>
 
 ## 6. COMPLETE DATASET 1: 50-STATE + DC SECURITY DEPOSIT STATUTES (`src/lib/docket/data/state-statutes.ts`)
 
-Builder Agent must populate all 51 jurisdictions verbatim into `STATE_STATUTES`:
+The [state reference data](../src/lib/docket/data/state-statutes.ts) covers all 51 jurisdictions. The historical table below does not establish eligibility, legal clearance or a deadline for a particular draft.
 
 | State Code | State Name | `returnDeadlineLabel` | `statuteCitation` | `statutoryNuance` |
 | :--- | :--- | :--- | :--- | :--- |
@@ -299,9 +322,11 @@ Builder Agent must populate all 51 jurisdictions verbatim into `STATE_STATUTES`:
 
 ---
 
-## 7. COMPLETE DATASET 2: 30 PRE-VERIFIED INSTITUTIONAL RECIPIENTS (`src/lib/docket/data/verified-recipients.ts`)
+## 7. Original institutional recipient examples
 
-Builder Agent must populate all 30 non-fitness recipients into `VERIFIED_RECIPIENTS`:
+The [current directory](../src/lib/docket/data/verified-recipients.ts) includes the hardware entries described in the Agentic Expansion. Only compatible recipients for listed templates appear publicly. Customers confirm the current recipient, address and required channel.
+
+The original directory contained these 30 recipients.
 
 | `id` | `category` | `brandName` | `formalRecipientLine` | `addressLine1` | `city` | `state` | `zip` | `recommendedTier` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -338,11 +363,13 @@ Builder Agent must populate all 30 non-fitness recipients into `VERIFIED_RECIPIE
 
 ---
 
-## 8. THE 6 DETERMINISTIC NOTICE CARTRIDGES (`src/lib/docket/notices/`)
+## 8. Original examples for templates 01–06
 
-All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName}}`, `{{senderFullAddress}}`, `{{recipientFormalName}}`, `{{recipientFullAddress}}`, `{{executionDate}}`, `{{docketId}}`) plus their cartridge-specific tokens below.
+These early drafts are superseded by the [current registry](#2-current-registry-and-pricing) and the scoped copy amendment. Preserve historical names for lookup where supported.
 
-### Cartridge 01: `01-intent-to-vacate.ts`
+These six examples share universal Sender/Recipient base tokens (`{{senderFullName}}`, `{{senderFullAddress}}`, `{{recipientFormalName}}`, `{{recipientFullAddress}}`, `{{executionDate}}`, `{{docketId}}`) plus their template-specific tokens below.
+
+### Template 01: `01-intent-to-vacate.ts`
 - **Slug:** `tenant-notice-of-intent-to-vacate`
 - **Title:** `Tenant Notice of Intent to Vacate & Lease Non-Renewal`
 - **Document Header:** `FORMAL NOTICE OF INTENT TO VACATE AND NON-RENEWAL OF LEASE`
@@ -360,7 +387,7 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
   3. `Please provide schedule availability for a joint move-out walkthrough inspection prior to the surrender date. All keys, fobs, and access devices will be returned upon final surrender of the unit.`
   4. `Kindly forward the full accounting and refund of the residential security deposit to the following forwarding address: {{forwardingAddress}}.`
 
-### Cartridge 02: `02-security-deposit-return.ts`
+### Template 02: `02-security-deposit-return.ts`
 - **Slug:** `security-deposit-return-demand-letter`
 - **Title:** `Statutory Security Deposit Return Request`
 - **Document Header:** `FORMAL WRITTEN NOTICE: REQUEST FOR RETURN OF SECURITY DEPOSIT`
@@ -382,7 +409,7 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
   3. `Please be advised that pursuant to {{propertyState}} statutory provisions ({{statuteCitation}}), the timeframe for delivering a written itemized statement of lawful deductions and refunding the remaining security deposit balance is {{statuteDeadline}} following termination of tenancy and delivery of possession.`
   4. `Accordingly, please remit the outstanding balance of {{balanceRequested}} made payable to {{senderFullName}} and mailed to {{senderFullAddress}} within {{responseDays}} of receipt of this notice, so that this matter may be resolved amicably without the need for further administrative or civil proceedings.`
 
-### Cartridge 03: `03-tenant-repair-request.ts`
+### Template 03: `03-tenant-repair-request.ts`
 - **Slug:** `tenant-repair-and-maintenance-notice`
 - **Title:** `Formal Tenant Request for Essential Repairs`
 - **Document Header:** `FORMAL WRITTEN NOTICE OF REQUIRED MAINTENANCE AND REPAIRS`
@@ -401,7 +428,7 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
   3. `This condition materially affects the normal residential use and maintenance of the premises. Regarding contractor or maintenance access to inspect and remedy this condition: {{accessAuthorization}}.`
   4. `Please provide written confirmation within five (5) business days of the scheduled inspection and repair date so that an accurate maintenance record may be maintained by all parties.`
 
-### Cartridge 04: `04-credit-bureau-dispute.ts`
+### Template 04: `04-credit-bureau-dispute.ts`
 - **Slug:** `fcra-credit-bureau-written-dispute-letter`
 - **Title:** `FCRA § 611 Credit Bureau Written Dispute Notice`
 - **Document Header:** `WRITTEN NOTICE OF CREDIT FILE INACCURACY AND REINVESTIGATION REQUEST`
@@ -422,7 +449,7 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
   3. `BASIS OF INACCURACY: {{disputeReason}}. Specifically: {{factualExplanation}}`
   4. `In accordance with 15 U.S.C. § 1681i(a), please conduct a reasonable reinvestigation of this item within thirty (30) days of receipt of this notice, verify the completeness and accuracy of the record with the furnishing entity, or delete and modify the inaccurate entry and mail an updated copy of my consumer disclosure to {{senderFullAddress}}.`
 
-### Cartridge 05: `05-debt-validation-request.ts`
+### Template 05: `05-debt-validation-request.ts`
 - **Slug:** `fdcpa-30-day-debt-validation-letter`
 - **Title:** `FDCPA 30-Day Debt Verification & Validation Notice`
 - **Document Header:** `STATUTORY NOTICE OF DISPUTE AND REQUEST FOR DEBT VALIDATION`
@@ -441,7 +468,7 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
   3. `Please provide documentary verification of this obligation, including: (a) the name and address of the original creditor; (b) an itemized accounting of the principal balance and any interest or fees assessed; and (c) documentation establishing your organization's legal authority to collect this alleged obligation.`
   4. `Pursuant to 15 U.S.C. § 1692g(b), please cease collection activities on this disputed account until written verification is mailed to {{senderFullAddress}}. Furthermore: {{communicationPreference}}.`
 
-### Cartridge 06: `06-service-policy-cancellation.ts`
+### Template 06: `06-service-policy-cancellation.ts`
 - **Slug:** `written-contract-and-policy-cancellation-letter`
 - **Title:** `Written Service Contract & Insurance Policy Cancellation`
 - **Document Header:** `FORMAL WRITTEN NOTICE OF CONTRACT AND POLICY CANCELLATION`
@@ -460,9 +487,9 @@ All 6 cartridges share universal Sender/Recipient base tokens (`{{senderFullName
 
 ---
 
-## 9. EXACT 1-PAGE LOB HTML/CSS GEOMETRY (`src/lib/docket/renderer/lob-html-shell.ts`)
+## 9. Original single-page Lob geometry example
 
-When submitting to Lob's `/v1/letters` endpoint (`address_placement: "top_first_page"`), Lob prints the return address, recipient address, and (when Certified) the top USPS Certified Mail barcode banner in the top-left / top-band zone. Our HTML template MUST use this exact coordinate geometry:
+This historical snippet illustrates the reserved zones. Use the [shared physical layout](../src/lib/docket/renderer/physical-layout.ts) and [Lob shell](../src/lib/docket/renderer/lob-html-shell.ts) for current dimensions and markup.
 
 ```html
 <!DOCTYPE html>
@@ -584,7 +611,7 @@ For customer-facing chooser titles, deposit copy, deterministic notice prose, SE
 
 ## Template governance authority update — 2026-10-20 (SPRINT-0012)
 
-[SPRINT-0012](sprints/SPRINT-0012.md) adds a persistent availability overlay to the compiled notice registry. Existing nine templates have explicit enabled/unreviewed migration defaults; future templates default paused. Only authorized human administrators can change global/per-template enabled state, review/source metadata and residence/property rules. Current-review requirements bind approval to a content digest and expiration; approval never auto-enables a template. Source labels and operator review records are not legal clearance.
+[SPRINT-0012](sprints/SPRINT-0012.md) adds a persistent availability overlay to the compiled notice registry. The original nine templates had explicit migration defaults. Sprint 0021 supersedes the previous credit and geographic defaults for missing documents. Future templates default paused. Only authorized human administrators can change global/per-template enabled state, review/source metadata and residence/property rules. Current-review requirements bind approval to a content digest and expiration; approval never auto-enables a template. Source labels and operator review records are not legal clearance.
 
 Public discovery and preparation consult current policy. Residence is explicitly declared through `consumerResidenceState`; tenant property state is `propertyState`, the same field used for deposit citations. Neither is inferred from sender/recipient addresses or IP. REST/MCP staging, resumed drafts and server checkout enforce the same policy. New stage/frozen-order persistence reads policy in the same Firestore transaction; locks committed before a policy update remain valid through later payment and dispatch. Store policy revision, digest, declared nexus and decision time with new orders. Paid snapshots and six invariants remain unchanged. Admin revision/digest checks, request idempotency and successful audit records are atomic. Policy read/parse failures deny new work.
 
@@ -592,7 +619,7 @@ The admin panel is a review/availability control, not a legal prose editor. Resi
 
 ## Sprint 0021 — Geographic availability and credit hold
 
-This amendment supersedes earlier suppression of partially covered offers. List a reviewed, enabled letter when at least one US residence qualifies and, for tenant letters, at least one property state qualifies. The two may differ. Recheck explicit declarations before personalized work. Mailing destinations remain independent.
+This amendment supersedes earlier suppression of partially covered offers. List an enabled letter that passes applicable review checks when at least one US residence qualifies and, for tenant letters, at least one property state qualifies. The two may differ. Recheck explicit declarations before personalized work. Mailing destinations remain independent.
 
 With no stored policy, exclude AZ, CA and NC for residence and tenant property and pause credit-report disputes nationwide. Debt disputes remain separate. Display “47 states and Washington, D.C.” only for matching coverage. Give visitors the letter context and the exclusion reason, open the editor automatically on eligibility and reuse the selected rental state. Stricter policies take precedence.
 

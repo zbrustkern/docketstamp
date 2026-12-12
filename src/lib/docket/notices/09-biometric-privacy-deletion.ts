@@ -1,5 +1,5 @@
 /**
- * Cartridge 09: Personal Data Deletion Request
+ * Template 09: Personal Data Deletion Request
  * Invariant 1: Strictly enforces assertNonFitnessEntity() on corporate recipient.
  */
 

@@ -1,5 +1,5 @@
 /**
- * Cartridge 05: Debt Dispute and Information Request
+ * Template 05: Debt Dispute and Information Request
  */
 
 import { z } from 'zod';

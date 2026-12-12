@@ -1,5 +1,5 @@
 /**
- * Cartridge 06: Service or Policy Cancellation Request
+ * Template 06: Service or Policy Cancellation Request
  *
  * Invariant 1: Strictly enforces assertNonFitnessEntity() on corporate recipient and contract fields.
  */

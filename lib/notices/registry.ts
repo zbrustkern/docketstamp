@@ -1,7 +1,7 @@
 /**
- * Notice Cartridge Registry
+ * Document template registry
  *
- * Unified canonical notice cartridges re-exported from src/lib/docket/notices
+ * Canonical document templates re-exported from src/lib/docket/notices
  * and statutory disclosures from src/lib/docket/guardrails.
  */
 

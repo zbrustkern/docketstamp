@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Resolve Notice Cartridge
+    // 1. Resolve the document template
     const notice = getNoticeBySlug(noticeKey);
     if (!notice) {
       return privateJson(
@@ -259,7 +259,7 @@ export async function POST(req: NextRequest) {
         city: address.city || '', state: address.state || '', zip: address.zip || '',
       });
       if (!verification.valid || !verification.standardizedAddress) {
-        return privateJson({ error: 'A mailing address could not be verified. Review it and try again.', code: 'ADDRESS_VERIFICATION_FAILED', role, detail: verification.error || verification.deliverability }, { status: 422 });
+        return privateJson({ error: 'A mailing address could not be verified. Review it and try again.', code: 'ADDRESS_VERIFICATION_FAILED', role, providerMode: verification.providerMode, detail: verification.error || verification.deliverability }, { status: 422 });
       }
       const normalized = verification.standardizedAddress;
       const normalizedZip = `${normalized.zip_code || ''}${normalized.zip_code_plus_4 ? `-${normalized.zip_code_plus_4}` : ''}`;
@@ -270,10 +270,10 @@ export async function POST(req: NextRequest) {
         || comparableAddressPart(String(address.zip || '').replace(/-/g, '')) !== comparableAddressPart(normalizedZip.replace(/-/g, ''));
       if (changed) {
         return privateJson({
-          error: 'The postal service suggested a change. Review and accept the standardized address before checkout.',
+          error: 'Review the suggested address change before checkout.',
           code: 'ADDRESS_NORMALIZATION_REVIEW_REQUIRED', role,
           suggestedAddress: { name: normalized.recipient, addressLine1: normalized.primary_line, addressLine2: normalized.secondary_line || '', city: normalized.city, state: normalized.state, zip: normalizedZip },
-          providerMode: process.env.LOB_ENV === 'staging_mock_cass' ? 'staging_mock_cass' : 'live_cass',
+          providerMode: verification.providerMode,
         }, { status: 409 });
       }
       const payload = {

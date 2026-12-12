@@ -54,7 +54,7 @@ import { drainIgObservations, emitBusinessEvent } from '@/lib/admin-console/meas
 import { useAuth } from '@/context/AuthContext';
 import { resolveHistoryNavigation, writeWorkflowHistory, workflowStepFromHistoryState, type WorkspaceWorkflowStep } from '@/lib/docket/workflow-history';
 import { isAddressEvidenceCurrent, isCurrentAddressVerificationResponse, type AddressVerificationEvidence, type VerifiedAddressRole } from '@/lib/docket/address-verification-client';
-import { addressVerificationStatusLabel } from '@/lib/docket/address-verification-status';
+import { addressCheckError, addressVerificationStatusLabel } from '@/lib/docket/address-verification-status';
 
 export interface DocumentWorkspaceProps {
   notice?: NoticeTemplateDefinition;
@@ -91,8 +91,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     return (
       <div className="min-h-screen bg-[#0F172A] text-white flex items-center justify-center p-6">
         <div className="text-center max-w-md">
-          <h1 className="text-2xl font-bold mb-2">Notice Cartridge Not Found</h1>
-          <p className="text-slate-400">The requested statutory notice template could not be loaded.</p>
+          <h1 className="text-2xl font-bold mb-2">Letter template not found</h1>
+          <p className="text-slate-400">We couldn’t load the letter you requested.</p>
         </div>
       </div>
     );
@@ -201,10 +201,7 @@ const DocumentWorkspaceInner: React.FC<{
       const result = await response.json();
       if (!isCurrentAddressVerificationResponse({ requestId, currentRequestId: verificationRequestIdsRef.current[role], responseRevision: revision, currentRevision: draftRevisionRef.current })) return;
       if (!response.ok || !result.valid || !result.evidence) {
-        const message = response.status === 429 ? 'Address checking is temporarily rate limited. Please try again later.'
-          : response.status >= 500 ? 'Address checking is temporarily unavailable. Your entry is saved; retry before checkout.'
-          : result.code === 'ADDRESS_UNDELIVERABLE' ? 'USPS could not confirm delivery to this address. Check the street, unit, city, state, and ZIP.'
-          : result.error || 'This address could not be verified.';
+        const message = addressCheckError(role, response.status, result.code, result.providerMode);
         setAddressReview((current) => ({ ...current, [role]: { status: 'error', message } }));
         return;
       }
@@ -225,7 +222,6 @@ const DocumentWorkspaceInner: React.FC<{
           ...current,
           [role]: {
             status: 'verified',
-            message: 'USPS CASS verified ✓',
             suggested,
             evidence: result.evidence,
           },
@@ -235,9 +231,6 @@ const DocumentWorkspaceInner: React.FC<{
           ...current,
           [role]: {
             status: 'suggestion',
-            message: result.providerMode === 'staging_mock_cass'
-              ? 'Staging CASS standardization available. Tap Accept to apply.'
-              : 'USPS standardized formatting available. Tap Accept to apply.',
             suggested,
             evidence: result.evidence,
             standardizedEvidence: result.standardizedEvidence,
@@ -246,7 +239,7 @@ const DocumentWorkspaceInner: React.FC<{
       }
     } catch {
       if (isCurrentAddressVerificationResponse({ requestId, currentRequestId: verificationRequestIdsRef.current[role], responseRevision: revision, currentRevision: draftRevisionRef.current })) {
-        setAddressReview((current) => ({ ...current, [role]: { status: 'error', message: 'Address checking is temporarily unavailable. Your entry is saved; retry before checkout.' } }));
+        setAddressReview((current) => ({ ...current, [role]: { status: 'error', message: addressCheckError(role, 500) } }));
       }
     }
   };
@@ -277,7 +270,6 @@ const DocumentWorkspaceInner: React.FC<{
           ...current,
           [role]: {
             status: 'verified',
-            message: 'USPS CASS verified ✓',
             suggested: review.suggested,
             evidence: nextEvidence,
           },
@@ -289,7 +281,7 @@ const DocumentWorkspaceInner: React.FC<{
         setAddressEvidence({});
         setAddressReview((current) => ({
           ...current,
-          [role]: { status: 'checking', message: 'Applying USPS formatting…' },
+          [role]: { status: 'checking' },
         }));
         void verifyMailingAddress(role, mergedValues, nextRev);
       }
@@ -297,7 +289,7 @@ const DocumentWorkspaceInner: React.FC<{
     }
     setAddressEvidence((current) => ({ ...current, [role]: review.evidence }));
     setVerificationStatus(review.evidence.payload.providerMode === 'live_cass' ? 'confirmed' : 'simulated');
-    setAddressReview((current) => ({ ...current, [role]: { ...review, status: 'verified', message: 'USPS CASS verified ✓' } }));
+    setAddressReview((current) => ({ ...current, [role]: { ...review, status: 'verified' } }));
   };
 
   // URL ?focus= parameter detection
@@ -580,9 +572,12 @@ const DocumentWorkspaceInner: React.FC<{
     },
     getStatus: () => {
       const cassStatus = Object.fromEntries((['sender', 'recipient'] as const).map(role => {
-        const verified = isAddressEvidenceCurrent({ evidence: addressEvidence[role], draftId: draftIdentity.draftId, draftRevision });
+        const evidence = addressEvidence[role];
+        const verified = evidence?.payload.role === role && isAddressEvidenceCurrent({ evidence, draftId: draftIdentity.draftId, draftRevision });
         const status = addressReview[role]?.status;
-        return [role, verified ? 'verified' : status === 'verified' ? 'expired' : status || 'unverified'];
+        if (status === 'checking' || status === 'suggestion' || status === 'error') return [role, status];
+        if (verified) return [role, evidence.payload.providerMode === 'live_cass' ? 'verified' : 'simulated'];
+        return [role, status === 'verified' ? 'expired' : status || 'unverified'];
       }));
       const missingRequiredFields = validation.missingOrInvalidFields.filter(key => !userValues[key]?.trim());
       const invalidFields = Object.fromEntries(Object.entries(validation.fieldErrors).filter(([key]) => !missingRequiredFields.includes(key)));
@@ -874,6 +869,8 @@ const DocumentWorkspaceInner: React.FC<{
             postalCodeLookup={lookupPostalCodeLocally}
             addressReview={addressReview}
             addressEvidence={addressEvidence}
+            draftId={draftIdentity.draftId}
+            draftRevision={draftRevision}
             onVerifyAddress={verifyMailingAddress}
             onAcceptAddressReview={acceptAddressReview}
           />

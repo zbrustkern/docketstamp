@@ -1,5 +1,5 @@
 /**
- * Cartridge 01: Tenant Notice of Intent to Move Out
+ * Template 01: Tenant Notice of Intent to Move Out
  */
 
 import { z } from 'zod';

@@ -14,8 +14,6 @@
  */
 
 import {
-  ALL_DOCUMENT_TEMPLATES,
-  ALL_NOTICE_CARTRIDGES,
   getNoticeBySlug,
   DOCKET_PRICING_TIERS,
 } from './notices';
@@ -38,7 +36,7 @@ export interface ChooserLetterMetadata {
   category: 'tenant' | 'credit_debt' | 'cancellation' | 'consumer_rights';
   recipientMode: RecipientMode;
   formalDocumentTitle: string; // Intact formal legal document title for Lob print
-  cartridgeId: string;
+  cartridgeId: string; // Legacy lookup key retained for existing links.
   templateId: string;
 }
 

@@ -92,7 +92,7 @@ export async function GET() {
               },
             },
             '404': {
-              description: 'Notice cartridge not found',
+              description: 'Notice template not found',
               content: {
                 'application/json': {
                   schema: {

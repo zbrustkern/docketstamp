@@ -52,7 +52,7 @@ export function generateDocketId(seed?: string, stateSuffix?: string): string {
 }
 
 /**
- * Resolves state statutory tokens if the cartridge enables state lookup.
+ * Resolves state statutory tokens if the template enables state lookup.
  */
 function resolveStatutoryValues(
   notice: NoticeTemplateDefinition,
@@ -162,7 +162,7 @@ function getAddressFields(addr?: Partial<PostalAddress | DocketAddress>) {
 }
 
 /**
- * Normalizes user form values with sensible defaults and cross-cartridge aliases.
+ * Normalizes user form values with sensible defaults and aliases shared by templates.
  */
 function normalizeValues(
   userValues: Record<string, string>,
@@ -210,7 +210,7 @@ function normalizeValues(
     recipientAddress.name ||
     '';
 
-  // Cross-cartridge field aliases
+  // Field aliases shared by templates
   const leasedPremisesAddress =
     userValues.leasedPremisesAddress ||
     userValues.rentalPropertyAddress ||

@@ -1,12 +1,14 @@
-# DOCKETSTAMP PHASE 2: CONSUMER TECH BACKLASH CARTRIDGES & AGENTIC API SPEC
+# DocketStamp consumer technology templates and agent API
+
+Use the [Master registry and pricing](DOCKETSTAMP_MASTER_BUILD_SPEC.md#2-current-registry-and-pricing) and the [versioned agent contract](../src/lib/docket/agent-contract.ts). The nine compiled templates include the three consumer technology letters. Section 4 and the scoped amendments govern handoff and availability. The original examples in sections 2 and 3 are retained for history. Current registry definitions supersede their earlier addresses, slugs, prose and fields.
 
 ## 1. GUARDRAIL REFINEMENT (HARDWARE OEM vs. FITNESS CLUBS)
 - **Rule Update for `src/lib/docket/guardrails.ts`:** `assertNonFitnessEntity()` strictly blocks `NAICS 713940` physical gym, health club, and studio memberships (Equinox, Planet Fitness, LA Fitness, Crunch, Orangetheory, ABC Fitness, etc.). It MUST ALLOW consumer electronics and connected hardware manufacturers (e.g., Withings Inc., Garmin, Ecobee, LG, Samsung, Canon, Sonos) so users can send hardware warranty, privacy, and arbitration notices.
 
 ---
 
-## 2. NEW VERIFIED GENERAL COUNSEL / LEGAL RECIPIENTS (`category: 'tech_hardware_legal'`)
-Append these 8 high-volume corporate legal departments to `src/lib/docket/data/verified-recipients.ts`:
+## 2. Original hardware recipient examples
+Use the [recipient directory](../src/lib/docket/data/verified-recipients.ts) and current template compatibility. A listing is a suggestion. The customer verifies the intended destination and delivery requirements.
 
 | `id` | `brandName` | `formalRecipientLine` | `addressLine1` | `city` | `state` | `zip` | `recommendedTier` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -21,9 +23,11 @@ Append these 8 high-volume corporate legal departments to `src/lib/docket/data/v
 
 ---
 
-## 3. DETERMINISTIC CARTRIDGES #07, #08 & #09
+## 3. Original examples for templates 07–09
 
-### Cartridge 07: `07-pre-arbitration-dispute.ts`
+Their canonical slugs are `product-complaint-refund-request`, `arbitration-opt-out-procedure-request` and `personal-data-deletion-request`, respectively. Keep supported legacy aliases for saved drafts.
+
+### Template 07: `07-pre-arbitration-dispute.ts`
 - **Slug:** `pre-arbitration-notice-of-dispute-and-refund-request`
 - **Category:** `cancellation` (or `consumer_rights`)
 - **Title:** `Pre-Arbitration Notice of Dispute & Feature Paywall Refund Request`
@@ -51,7 +55,7 @@ Append these 8 high-volume corporate legal departments to `src/lib/docket/data/v
 
 ---
 
-### Cartridge 08: `08-arbitration-opt-out.ts`
+### Template 08: `08-arbitration-opt-out.ts`
 - **Slug:** `30-day-mandatory-arbitration-opt-out-notice`
 - **Title:** `30-Day Mandatory Arbitration & Class-Action Waiver Opt-Out Notice`
 - **Document Header:** `FORMAL WRITTEN NOTICE OF OPT-OUT FROM ARBITRATION AND CLASS WAIVER`
@@ -69,7 +73,7 @@ Append these 8 high-volume corporate legal departments to `src/lib/docket/data/v
 
 ---
 
-### Cartridge 09: `09-biometric-privacy-deletion.ts`
+### Template 09: `09-biometric-privacy-deletion.ts`
 - **Slug:** `statutory-health-and-biometric-data-deletion-demand`
 - **Title:** `Statutory Health, Biometric & Telemetry Data Erasure Demand`
 - **Document Header:** `STATUTORY NOTICE OF CONSENT REVOCATION AND DATA ERASURE DEMAND`
@@ -103,21 +107,12 @@ Under [Sprint 0018](sprints/SPRINT-0018.md), customers may use their own authori
 
 Neither prefill nor staging grants authority to sign or pay. Require the same explicit typed signature adoption, affirmation, verification, frozen review and payment authorization on every path. Preserve the six invariants and transactional availability checks. WebMCP exposes draft entry, status and preview through document.modelContext with compatibility fallbacks. The agent platform manages its user approval boundary. DocketStamp never infers authorization from the browser identity.
 
-### 4.2 Four Lightweight Agent Surfaces to Build
-1. **URL Query Param + Staged Draft Hydration (`useAgentHydration` hook in `<DocumentWorkspace />`):**
-   - Supports direct query param pre-filling (`?recipientId=leg_wth&field.productOrServiceName=Withings+Body+Smart...`) AND server-staged hydration (`?stage=DS-STAGE-XXXXXX`).
-   - Auto-advances the Guided Drawer stepper to the first remaining unfilled field (or directly to the `"Adopt Signature & Stamp"` step if all fields are present).
-2. **Staged Draft REST Endpoint (`POST /api/docket/stage` & `GET /api/docket/stage/[stageId]`):**
-   - Validates incoming fields against partial Notice Zod schema + `assertNonFitnessEntity()`.
-   - Stores draft in DB/cache (7-day TTL) and returns `{ stageId, reviewUrl, missingRequiredFields, previewSummary, pricingTiers }`.
-3. **Stateless Remote MCP Endpoint (`POST /api/mcp`):**
-   - Implements JSON-RPC 2.0 Streamable HTTP MCP transport with four tools.
-     - `list_docket_notices` lists publicly available templates, service URLs, prices and field schemas.
-     - `preview_docket_notice` projects the current draft without saving it.
-     - `search_verified_recipients`: Queries `VERIFIED_RECIPIENTS` by brand name or category.
-     - `stage_certified_notice` validates inputs, stages a draft, and returns the private `reviewUrl` and interpolated draft text.
-4. **Discovery Manifests (`src/app/llms.txt/route.ts` & `.well-known/openapi.json`):**
-   - Machine-readable instructions for LLMs detailing all 9 notice slugs, verified recipient IDs, URL prefill syntax, and `POST /api/docket/stage` schema.
+### 4.2 Discovery and draft handoff
+
+1. Read [OpenAPI](../app/.well-known/openapi.json/route.ts), [llms.txt](../app/llms.txt/route.ts) or MCP `list_docket_notices` for currently listed templates. Only compatible directory suggestions should appear in `search_verified_recipients`. The historical instruction to publish every compiled slug is superseded. Use `requiredLocationFields` and `allowedLocationValues` for the selected job.
+2. Ask for explicit declarations before other personal details. Supported URL prefill and WebMCP use the same controls and checks as manual preparation. Keep private contents and bearer links out of analytics, public URLs and logs.
+3. MCP `preview_docket_notice` shows provisional content without saving. `POST /api/docket/stage` and MCP `stage_certified_notice` validate the draft and save it for seven days. Use the returned private `reviewUrl` exactly as supplied. Treat `stageId` as opaque.
+4. `GET /api/docket/stage/[stageId]` rechecks policy before exposing saved content. See the Sprint 0021 amendment below for conflicts. Draft prices come from `DOCKET_PRICING_TIERS`. Only the frozen checkout fixes the final amount. Staging supplies no address verification, signature, payment or dispatch authority.
 
 ---
 
@@ -128,7 +123,7 @@ For customer-facing titles, deterministic notice prose, SEO metadata, and agent 
 
 ## Template governance authority update — 2026-10-20 (SPRINT-0012)
 
-[SPRINT-0012](sprints/SPRINT-0012.md) adds a persistent availability overlay to the compiled notice registry. Existing nine templates have explicit enabled/unreviewed migration defaults; future templates default paused. Only authorized human administrators can change global/per-template enabled state, review/source metadata and residence/property rules. Current-review requirements bind approval to a content digest and expiration; approval never auto-enables a template. Source labels and operator review records are not legal clearance.
+[SPRINT-0012](sprints/SPRINT-0012.md) adds a persistent availability overlay to the compiled notice registry. The original nine templates had explicit migration defaults. Sprint 0021 supersedes the previous credit and geographic defaults for missing documents. Future templates default paused. Only authorized human administrators can change global/per-template enabled state, review/source metadata and residence/property rules. Current-review requirements bind approval to a content digest and expiration; approval never auto-enables a template. Source labels and operator review records are not legal clearance.
 
 Public discovery and preparation consult current policy. Residence is explicitly declared through `consumerResidenceState`; tenant property state is `propertyState`, the same field used for deposit citations. Neither is inferred from sender/recipient addresses or IP. REST/MCP staging, resumed drafts and server checkout enforce the same policy. New stage/frozen-order persistence reads policy in the same Firestore transaction; locks committed before a policy update remain valid through later payment and dispatch. Store policy revision, digest, declared nexus and decision time with new orders. Paid snapshots and six invariants remain unchanged. Admin revision/digest checks, request idempotency and successful audit records are atomic. Policy read/parse failures deny new work.
 
